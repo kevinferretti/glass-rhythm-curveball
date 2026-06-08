@@ -5,6 +5,15 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
+type ScreenBounds = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
 declare global {
   interface Window {
     __curveballDebug?: {
@@ -16,6 +25,16 @@ declare global {
         serving: boolean;
         rally: number;
         paddleLimit: [number, number];
+        screen: {
+          viewport: [number, number];
+          nearGoal: ScreenBounds;
+          paddleAtLimits: {
+            top: ScreenBounds;
+            bottom: ScreenBounds;
+            left: ScreenBounds;
+            right: ScreenBounds;
+          };
+        };
       };
     };
   }
@@ -49,6 +68,8 @@ const arena = {
 
 const cameraRig = {
   z: -19.6,
+  targetHeightFill: 0.9,
+  targetWidthFill: 0.92,
 };
 
 const colors = {
@@ -94,8 +115,17 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2("#061014", 0.045);
 
 const camera = new THREE.PerspectiveCamera(57, window.innerWidth / window.innerHeight, 0.1, 80);
-camera.position.set(0, 0, cameraRig.z);
 camera.lookAt(0, 0, 0);
+
+function getFramedCameraZ() {
+  const halfFovTan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const distanceForHeight = arena.height / (2 * halfFovTan * cameraRig.targetHeightFill);
+  const distanceForWidth = arena.width / (2 * halfFovTan * camera.aspect * cameraRig.targetWidthFill);
+  return -arena.wallZ - Math.max(distanceForHeight, distanceForWidth);
+}
+
+cameraRig.z = getFramedCameraZ();
+camera.position.set(0, 0, cameraRig.z);
 
 const renderer = new THREE.WebGLRenderer({
   canvas,
@@ -655,6 +685,7 @@ function resize() {
   const height = window.innerHeight;
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+  cameraRig.z = getFramedCameraZ();
   renderer.setSize(width, height);
   composer.setSize(width, height);
   bloomPass.setSize(width, height);
@@ -665,16 +696,75 @@ window.addEventListener("resize", resize);
 buildArena();
 resetBall();
 
+function screenBoundsFor(points: THREE.Vector3[]): ScreenBounds {
+  camera.updateMatrixWorld();
+  const screenPoints = points.map((point) => {
+    const projected = point.clone().project(camera);
+    return {
+      x: (projected.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-projected.y * 0.5 + 0.5) * window.innerHeight,
+    };
+  });
+  const xs = screenPoints.map((point) => point.x);
+  const ys = screenPoints.map((point) => point.y);
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
+  const top = Math.min(...ys);
+  const bottom = Math.max(...ys);
+  return {
+    left,
+    right,
+    top,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+function nearGoalScreenBounds() {
+  const halfWidth = arena.width / 2;
+  const halfHeight = arena.height / 2;
+  return screenBoundsFor([
+    new THREE.Vector3(-halfWidth, -halfHeight, player.z),
+    new THREE.Vector3(halfWidth, -halfHeight, player.z),
+    new THREE.Vector3(halfWidth, halfHeight, player.z),
+    new THREE.Vector3(-halfWidth, halfHeight, player.z),
+  ]);
+}
+
+function paddleScreenBoundsAt(x: number, y: number) {
+  const half = player.size / 2;
+  return screenBoundsFor([
+    new THREE.Vector3(x - half, y - half, player.z),
+    new THREE.Vector3(x + half, y - half, player.z),
+    new THREE.Vector3(x + half, y + half, player.z),
+    new THREE.Vector3(x - half, y + half, player.z),
+  ]);
+}
+
 window.__curveballDebug = {
-  snapshot: () => ({
-    ball: [ball.pos.x, ball.pos.y, ball.pos.z],
-    player: [player.pos.x, player.pos.y],
-    playerTarget: [player.target.x, player.target.y],
-    bot: [bot.pos.x, bot.pos.y],
-    serving: state.serving,
-    rally: state.rally,
-    paddleLimit: [arena.width / 2 - player.size / 2 - 0.08, arena.height / 2 - player.size / 2 - 0.08],
-  }),
+  snapshot: () => {
+    const paddleLimit: [number, number] = [arena.width / 2 - player.size / 2 - 0.08, arena.height / 2 - player.size / 2 - 0.08];
+    return {
+      ball: [ball.pos.x, ball.pos.y, ball.pos.z],
+      player: [player.pos.x, player.pos.y],
+      playerTarget: [player.target.x, player.target.y],
+      bot: [bot.pos.x, bot.pos.y],
+      serving: state.serving,
+      rally: state.rally,
+      paddleLimit,
+      screen: {
+        viewport: [window.innerWidth, window.innerHeight],
+        nearGoal: nearGoalScreenBounds(),
+        paddleAtLimits: {
+          top: paddleScreenBoundsAt(0, paddleLimit[1]),
+          bottom: paddleScreenBoundsAt(0, -paddleLimit[1]),
+          left: paddleScreenBoundsAt(-paddleLimit[0], 0),
+          right: paddleScreenBoundsAt(paddleLimit[0], 0),
+        },
+      },
+    };
+  },
 };
 
 let accumulator = 0;

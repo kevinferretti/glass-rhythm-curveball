@@ -9,6 +9,66 @@ await mkdir(outDir, { recursive: true });
 
 const browser = await chromium.launch();
 
+function framingProfile(viewport) {
+  const portrait = viewport.width < viewport.height;
+  if (portrait) {
+    return {
+      minGoalWidth: 0.72,
+      maxGoalWidth: 0.96,
+      minGoalHeight: 0.36,
+      maxGoalHeight: 0.78,
+    };
+  }
+
+  return {
+    minGoalWidth: 0.36,
+    maxGoalWidth: 0.92,
+    minGoalHeight: 0.72,
+    maxGoalHeight: 0.94,
+  };
+}
+
+function assertBoundsInsideViewport(name, label, bounds, viewport, margin = 1) {
+  const inside =
+    bounds.left >= -margin &&
+    bounds.top >= -margin &&
+    bounds.right <= viewport.width + margin &&
+    bounds.bottom <= viewport.height + margin;
+
+  if (!inside) {
+    throw new Error(`${name} ${label} browser-space bounds failed: ${JSON.stringify({ bounds, viewport, margin })}`);
+  }
+}
+
+function assertGoalFraming(name, bounds, viewport) {
+  assertBoundsInsideViewport(name, "near goal", bounds, viewport);
+
+  const profile = framingProfile(viewport);
+  const widthRatio = bounds.width / viewport.width;
+  const heightRatio = bounds.height / viewport.height;
+  const widthOk = widthRatio >= profile.minGoalWidth && widthRatio <= profile.maxGoalWidth;
+  const heightOk = heightRatio >= profile.minGoalHeight && heightRatio <= profile.maxGoalHeight;
+
+  if (!widthOk || !heightOk) {
+    throw new Error(
+      `${name} near goal framing ratio failed: ${JSON.stringify({
+        bounds,
+        viewport,
+        widthRatio,
+        heightRatio,
+        profile,
+      })}`,
+    );
+  }
+}
+
+function assertProjectedFraming(name, snapshot, viewport) {
+  assertGoalFraming(name, snapshot.screen.nearGoal, viewport);
+  for (const [label, bounds] of Object.entries(snapshot.screen.paddleAtLimits)) {
+    assertBoundsInsideViewport(name, `paddle ${label}`, bounds, viewport);
+  }
+}
+
 async function verifyViewport(name, viewport) {
   const page = await browser.newPage({ viewport });
   const targetUrl = new URL(url);
@@ -67,6 +127,7 @@ async function verifyViewport(name, viewport) {
   if (after.serving || dz < 0.25) {
     throw new Error(`${name} interaction verification failed: ${JSON.stringify({ before, after, dz })}`);
   }
+  assertProjectedFraming(name, after, viewport);
 
   await page.mouse.move(viewport.width * 0.5, 4);
   await page.waitForTimeout(800);
@@ -89,13 +150,46 @@ async function verifyViewport(name, viewport) {
     );
   }
 
+  await page.mouse.move(4, viewport.height * 0.5);
+  await page.waitForTimeout(800);
+  const leftReach = await page.evaluate(() => window.__curveballDebug.snapshot());
+  await page.mouse.move(viewport.width - 4, viewport.height * 0.5);
+  await page.waitForTimeout(800);
+  const rightReach = await page.evaluate(() => window.__curveballDebug.snapshot());
+  const [xLimit] = leftReach.paddleLimit;
+  const horizontalPositions = [leftReach.player[0], rightReach.player[0]];
+  const horizontalTargets = [leftReach.playerTarget[0], rightReach.playerTarget[0]];
+  const reachesNegativeX = horizontalPositions.some((x) => x < -xLimit * 0.88) && horizontalTargets.some((x) => x < -xLimit * 0.96);
+  const reachesPositiveX = horizontalPositions.some((x) => x > xLimit * 0.88) && horizontalTargets.some((x) => x > xLimit * 0.96);
+  if (!reachesNegativeX || !reachesPositiveX) {
+    throw new Error(
+      `${name} horizontal paddle reach verification failed: ${JSON.stringify({
+        xLimit,
+        leftX: leftReach.player[0],
+        leftTargetX: leftReach.playerTarget[0],
+        rightX: rightReach.player[0],
+        rightTargetX: rightReach.playerTarget[0],
+      })}`,
+    );
+  }
+
   await page.close();
 
-  return { ...stats, ballTravelZ: dz, topPaddleY: topReach.player[1], bottomPaddleY: bottomReach.player[1] };
+  return {
+    ...stats,
+    ballTravelZ: dz,
+    nearGoalScreen: after.screen.nearGoal,
+    topPaddleY: topReach.player[1],
+    bottomPaddleY: bottomReach.player[1],
+    leftPaddleX: leftReach.player[0],
+    rightPaddleX: rightReach.player[0],
+  };
 }
 
 const desktop = await verifyViewport("desktop", { width: 1440, height: 900 });
+const tablet = await verifyViewport("tablet", { width: 1024, height: 768 });
 const mobile = await verifyViewport("mobile", { width: 390, height: 844 });
+const mobileLandscape = await verifyViewport("mobile-landscape", { width: 844, height: 390 });
 
 await browser.close();
 
@@ -103,9 +197,11 @@ console.log(
   JSON.stringify(
     {
       url,
-      screenshots: ["artifacts/desktop.png", "artifacts/mobile.png"],
+      screenshots: ["artifacts/desktop.png", "artifacts/tablet.png", "artifacts/mobile.png", "artifacts/mobile-landscape.png"],
       desktop,
+      tablet,
       mobile,
+      mobileLandscape,
     },
     null,
     2,
