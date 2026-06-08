@@ -1,0 +1,21 @@
+{
+  "name": "glass-rhythm-curveball",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "verify:render": "node scripts/verify-render.mjs"
+  },
+  "dependencies": {
+    "three": "^0.177.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@types/three": "^0.184.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

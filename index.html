@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Glass Rhythm Curveball</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <main class="hud" aria-label="Game HUD">
+        <section class="score-row" aria-label="Score">
+          <div class="player-tag player-tag--home">
+            <span>YOU</span>
+            <strong id="playerScore">0</strong>
+          </div>
+          <div class="match-core">
+            <span id="statusText">FIRST TO 7</span>
+            <strong id="rallyText">RALLY 0</strong>
+          </div>
+          <div class="player-tag player-tag--away">
+            <strong id="botScore">0</strong>
+            <span>BOT</span>
+          </div>
+        </section>
+
+        <section class="readout" aria-label="Shot telemetry">
+          <div>
+            <span>SPIN</span>
+            <meter id="spinMeter" min="0" max="1" value="0"></meter>
+          </div>
+          <div>
+            <span>PACE</span>
+            <meter id="paceMeter" min="0" max="1" value="0.5"></meter>
+          </div>
+        </section>
+      </main>
+
+      <div id="serveHint" class="serve-hint">
+        <span>MOVE THE SQUARE PADDLE</span>
+        <strong>CLICK TO SERVE</strong>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
