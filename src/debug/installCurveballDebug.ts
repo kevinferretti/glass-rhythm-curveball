@@ -1,0 +1,58 @@
+import type { GameSimulation } from "../game/GameSimulation";
+import type { GameScene } from "../rendering/GameScene";
+import type { ScreenBounds } from "../types";
+
+declare global {
+  interface Window {
+    __curveballDebug?: {
+      snapshot: () => {
+        ball: [number, number, number];
+        player: [number, number];
+        playerTarget: [number, number];
+        bot: [number, number];
+        serving: boolean;
+        serveBallZ: number;
+        rally: number;
+        paddleLimit: [number, number];
+        screen: {
+          viewport: [number, number];
+          nearGoal: ScreenBounds;
+          paddleAtLimits: {
+            top: ScreenBounds;
+            bottom: ScreenBounds;
+            left: ScreenBounds;
+            right: ScreenBounds;
+          };
+        };
+      };
+    };
+  }
+}
+
+export function installCurveballDebug(simulation: GameSimulation, view: GameScene) {
+  window.__curveballDebug = {
+    snapshot: () => {
+      const paddleLimit = simulation.getPaddleLimit(simulation.player);
+      return {
+        ball: [simulation.ball.pos.x, simulation.ball.pos.y, simulation.ball.pos.z],
+        player: [simulation.player.pos.x, simulation.player.pos.y],
+        playerTarget: [simulation.player.target.x, simulation.player.target.y],
+        bot: [simulation.bot.pos.x, simulation.bot.pos.y],
+        serving: simulation.state.serving,
+        serveBallZ: simulation.getServeBallZ(),
+        rally: simulation.state.rally,
+        paddleLimit,
+        screen: {
+          viewport: [window.innerWidth, window.innerHeight],
+          nearGoal: view.nearGoalScreenBounds(),
+          paddleAtLimits: {
+            top: view.paddleScreenBoundsAt(0, paddleLimit[1]),
+            bottom: view.paddleScreenBoundsAt(0, -paddleLimit[1]),
+            left: view.paddleScreenBoundsAt(-paddleLimit[0], 0),
+            right: view.paddleScreenBoundsAt(paddleLimit[0], 0),
+          },
+        },
+      };
+    },
+  };
+}

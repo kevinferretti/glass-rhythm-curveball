@@ -1,0 +1,37 @@
+export const arena = {
+  width: 10,
+  height: 10,
+  depth: 15,
+  wallZ: 7.5,
+};
+
+export const cameraRig = {
+  z: -19.6,
+  targetHeightFill: 0.9,
+  targetWidthFill: 0.92,
+};
+
+export const physics = {
+  aimStrength: 3.15,
+  swipeLaunchInfluence: 0.42,
+  minSwipeForSpin: 2.4,
+  fullSwipeForSpin: 18,
+  maxSwipeForSpin: 28,
+  maxSpin: 3.8,
+  recentSwipeDecayRate: 5.2,
+  serveBallOffset: 0.36,
+  minForwardSpeed: 10.1,
+  maxPace: 28,
+  curveStrength: 5.4,
+  curveEarlyBoost: 1.75,
+  curveEarlyWindow: 0.28,
+  spinDecayRate: 2.2,
+  maxTransverseSpeed: 8.6,
+  wallBounce: 0.94,
+  wallSpinBounce: -0.66,
+  cornerAimSofteningStart: 0.68,
+  cornerAimDamping: 0.34,
+  cornerEscapeStart: 0.76,
+  cornerEscapeImpulse: 1.25,
+  cornerSpinDamping: 0.58,
+};

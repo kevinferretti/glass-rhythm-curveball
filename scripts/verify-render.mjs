@@ -1,6 +1,7 @@
 import { chromium } from "@playwright/test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { inflateSync } from "node:zlib";
 
 const url = process.env.GAME_URL ?? "http://127.0.0.1:5173";
 const outDir = resolve("artifacts");
@@ -8,6 +9,146 @@ const outDir = resolve("artifacts");
 await mkdir(outDir, { recursive: true });
 
 const browser = await chromium.launch();
+
+function paethPredictor(left, up, upLeft) {
+  const estimate = left + up - upLeft;
+  const leftDistance = Math.abs(estimate - left);
+  const upDistance = Math.abs(estimate - up);
+  const upLeftDistance = Math.abs(estimate - upLeft);
+  if (leftDistance <= upDistance && leftDistance <= upLeftDistance) return left;
+  if (upDistance <= upLeftDistance) return up;
+  return upLeft;
+}
+
+function bytesPerPixel(colorType) {
+  switch (colorType) {
+    case 0:
+      return 1;
+    case 2:
+      return 3;
+    case 4:
+      return 2;
+    case 6:
+      return 4;
+    default:
+      throw new Error(`Unsupported PNG color type: ${colorType}`);
+  }
+}
+
+function decodePng(buffer) {
+  const signature = "89504e470d0a1a0a";
+  if (buffer.subarray(0, 8).toString("hex") !== signature) {
+    throw new Error("Canvas export did not produce a PNG");
+  }
+
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idatChunks = [];
+
+  while (offset < buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    offset += 4;
+    const type = buffer.subarray(offset, offset + 4).toString("ascii");
+    offset += 4;
+    const data = buffer.subarray(offset, offset + length);
+    offset += length + 4;
+
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+      interlace = data[12];
+    } else if (type === "IDAT") {
+      idatChunks.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+  }
+
+  if (bitDepth !== 8 || interlace !== 0) {
+    throw new Error(`Unsupported PNG encoding: ${JSON.stringify({ bitDepth, interlace })}`);
+  }
+
+  const bpp = bytesPerPixel(colorType);
+  const rowBytes = width * bpp;
+  const inflated = inflateSync(Buffer.concat(idatChunks));
+  const pixels = Buffer.alloc(rowBytes * height);
+  let source = 0;
+  let target = 0;
+
+  for (let y = 0; y < height; y += 1) {
+    const filter = inflated[source];
+    source += 1;
+    for (let x = 0; x < rowBytes; x += 1) {
+      const raw = inflated[source];
+      source += 1;
+      const left = x >= bpp ? pixels[target - bpp] : 0;
+      const up = y > 0 ? pixels[target - rowBytes] : 0;
+      const upLeft = y > 0 && x >= bpp ? pixels[target - rowBytes - bpp] : 0;
+      let value = raw;
+      if (filter === 1) {
+        value += left;
+      } else if (filter === 2) {
+        value += up;
+      } else if (filter === 3) {
+        value += Math.floor((left + up) / 2);
+      } else if (filter === 4) {
+        value += paethPredictor(left, up, upLeft);
+      } else if (filter !== 0) {
+        throw new Error(`Unsupported PNG filter: ${filter}`);
+      }
+      pixels[target] = value & 0xff;
+      target += 1;
+    }
+  }
+
+  return { width, height, colorType, bpp, pixels };
+}
+
+function readPixelRgb(decoded, x, y) {
+  const offset = (y * decoded.width + x) * decoded.bpp;
+  if (decoded.colorType === 0) {
+    const value = decoded.pixels[offset];
+    return [value, value, value];
+  }
+  if (decoded.colorType === 4) {
+    const value = decoded.pixels[offset];
+    return [value, value, value];
+  }
+  return [decoded.pixels[offset], decoded.pixels[offset + 1], decoded.pixels[offset + 2]];
+}
+
+function canvasPngStats(buffer) {
+  const decoded = decodePng(buffer);
+  const sampleWidth = Math.min(180, decoded.width);
+  const sampleHeight = Math.min(120, decoded.height);
+  const x = Math.max(0, Math.floor((decoded.width - sampleWidth) / 2));
+  const y = Math.max(0, Math.floor((decoded.height - sampleHeight) / 2));
+  let nonBlack = 0;
+  let brightest = 0;
+
+  for (let py = y; py < y + sampleHeight; py += 1) {
+    for (let px = x; px < x + sampleWidth; px += 1) {
+      const [r, g, b] = readPixelRgb(decoded, px, py);
+      const value = r + g + b;
+      if (value > 18) nonBlack += 1;
+      if (value > brightest) brightest = value;
+    }
+  }
+
+  return {
+    ok: nonBlack > sampleWidth * sampleHeight * 0.08 && brightest > 70,
+    nonBlack,
+    brightest,
+    width: decoded.width,
+    height: decoded.height,
+  };
+}
 
 function framingProfile(viewport) {
   const portrait = viewport.width < viewport.height;
@@ -75,49 +216,32 @@ async function verifyViewport(name, viewport) {
   targetUrl.searchParams.set("verify", "1");
   await page.goto(targetUrl.toString(), { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#game");
+  await page.waitForFunction(() => Boolean(window.__curveballDebug));
+  const initial = await page.evaluate(() => window.__curveballDebug.snapshot());
+  const serveDepthError = Math.abs(initial.ball[2] - initial.serveBallZ);
+  if (!initial.serving || serveDepthError > 0.08) {
+    throw new Error(`${name} pre-serve ball depth failed: ${JSON.stringify({ initial, serveDepthError })}`);
+  }
+
   await page.mouse.move(viewport.width * 0.55, viewport.height * 0.48);
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForFunction(() => Boolean(window.__curveballDebug));
   const before = await page.evaluate(() => window.__curveballDebug.snapshot());
   await page.waitForTimeout(1250);
   const after = await page.evaluate(() => window.__curveballDebug.snapshot());
-  await page.screenshot({ path: resolve(outDir, `${name}.png`), fullPage: true });
-
-  const stats = await page.evaluate(() => {
+  const canvasExport = await page.evaluate(() => {
     const canvas = document.querySelector("#game");
-    const gl =
-      canvas.getContext("webgl2", { preserveDrawingBuffer: true }) ||
-      canvas.getContext("webgl", { preserveDrawingBuffer: true });
-    if (!gl) {
-      return { ok: false, reason: "No WebGL context" };
-    }
-    const width = canvas.width;
-    const height = canvas.height;
-    const sampleWidth = Math.min(180, width);
-    const sampleHeight = Math.min(120, height);
-    const x = Math.max(0, Math.floor((width - sampleWidth) / 2));
-    const y = Math.max(0, Math.floor((height - sampleHeight) / 2));
-    const pixels = new Uint8Array(sampleWidth * sampleHeight * 4);
-    gl.readPixels(x, y, sampleWidth, sampleHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    let nonBlack = 0;
-    let brightest = 0;
-    for (let i = 0; i < pixels.length; i += 4) {
-      const r = pixels[i];
-      const g = pixels[i + 1];
-      const b = pixels[i + 2];
-      const value = r + g + b;
-      if (value > 18) nonBlack += 1;
-      if (value > brightest) brightest = value;
-    }
-    return {
-      ok: nonBlack > sampleWidth * sampleHeight * 0.08 && brightest > 70,
-      nonBlack,
-      brightest,
-      width,
-      height,
-    };
+    if (!(canvas instanceof HTMLCanvasElement)) return { ok: false, reason: "Missing #game canvas" };
+    return { ok: true, dataUrl: canvas.toDataURL("image/png") };
   });
+
+  if (!canvasExport.ok) {
+    throw new Error(`${name} canvas export failed: ${JSON.stringify(canvasExport)}`);
+  }
+
+  const pngBuffer = Buffer.from(canvasExport.dataUrl.slice(canvasExport.dataUrl.indexOf(",") + 1), "base64");
+  await writeFile(resolve(outDir, `${name}.png`), pngBuffer);
+  const stats = canvasPngStats(pngBuffer);
 
   if (!stats.ok) {
     throw new Error(`${name} canvas verification failed: ${JSON.stringify(stats)}`);
