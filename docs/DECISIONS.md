@@ -97,4 +97,4 @@ Durable decision log for project design choices.
 * Cache bot prediction by shot rather than by fixed tick.
   The trajectory endpoint is stable for a launched shot, so recomputing the same 320-step prediction at 120 Hz wastes the performance budget. `GameSimulation` increments a shot id on reset/serve/hit and invalidates cache on authoritative snapshot replacement, which keeps prediction deterministic while avoiding repeated trajectory replays.
 * Use adaptive pixel ratio and pooled trail buffers as the first performance floor.
-  The renderer caps mobile-like DPR around 1.5 and adapts renderer/composer pixel ratio under sustained slow frames. Trail, wave, and ribbon visuals reuse fixed buffers with draw ranges so visual richness does not depend on per-frame geometry allocation.
+  The renderer caps mobile-like DPR around 1.5 and adapts renderer/composer pixel ratio under sustained slow frames, but the adaptive floor stays at 1 so desktop play never upscales a sub-CSS-resolution scene into visible blur. Trail, wave, and ribbon visuals reuse fixed buffers with draw ranges so visual richness does not depend on per-frame geometry allocation.

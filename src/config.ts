@@ -82,7 +82,7 @@ export const gameplay = {
 export const renderQuality = {
   desktopMaxPixelRatio: 2,
   mobileMaxPixelRatio: 1.5,
-  minPixelRatio: 0.8,
+  minPixelRatio: 1,
   slowFrameSeconds: 1 / 48,
   recoverFrameSeconds: 1 / 58,
   slowFrameCountForStepDown: 24,
