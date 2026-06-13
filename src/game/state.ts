@@ -63,7 +63,7 @@ export type SimulationEvent =
   | { type: "pulse"; z: number; color: SimulationPulseColor; maxScale: number; duration: number }
   | { type: "ballReset"; server: ServerDirection; ball: BallSnapshot }
   | { type: "serve"; player: PlayerIndex; direction: ServerDirection; ball: BallSnapshot }
-  | { type: "wallBounce"; axis: "x" | "y"; z: number }
+  | { type: "wallBounce"; axis: "x" | "y"; x: number; y: number; z: number }
   | { type: "paddleHit"; player: PlayerIndex; direction: ServerDirection; ball: BallSnapshot }
   | { type: "score"; scorer: PlayerIndex; playerScore: number; botScore: number }
   | { type: "matchEnd"; winner: PlayerIndex };

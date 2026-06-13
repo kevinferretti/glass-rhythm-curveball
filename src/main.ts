@@ -1,9 +1,11 @@
 import "./style.css";
 
 import { arena } from "./config";
+import { RhythmAudio } from "./audio/RhythmAudio";
 import { installCurveballDebug } from "./debug/installCurveballDebug";
 import { getGameDom } from "./dom";
 import { GameSimulation } from "./game/GameSimulation";
+import type { SimulationEvent } from "./game/state";
 import { PointerController } from "./input/PointerController";
 import { getMultiplayerUrl, getRoomCodeFromLocation, OnlineGameClient, shouldUseOnlineBot, shouldUseOnlineMode } from "./multiplayer/OnlineGameClient";
 import { GameScene } from "./rendering/GameScene";
@@ -13,11 +15,35 @@ const dom = getGameDom();
 const view = new GameScene(dom.canvas);
 const simulation = new GameSimulation();
 const hud = new HudPresenter(dom.hud);
+const audio = new RhythmAudio();
+const verifyMode = new URLSearchParams(window.location.search).has("verify");
 
-view.applySimulationEvents(simulation.resetBall());
+audio.bindToggle(dom.hud.audioToggle);
+
+function dispatchSimulationEvents(events: readonly SimulationEvent[]) {
+  view.applySimulationEvents(events);
+  audio.applySimulationEvents(events, simulation);
+}
+
+dispatchSimulationEvents(simulation.resetBall());
 
 const pointer = new PointerController(view.camera);
 pointer.start();
+
+function resumeAudioFromGesture() {
+  void audio.resume().catch(() => undefined);
+}
+
+if (!verifyMode) {
+  window.addEventListener("pointerdown", resumeAudioFromGesture, { passive: true });
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    audio.suspendForHiddenPage();
+  } else {
+    audio.resumeAfterHiddenPage();
+  }
+});
 
 const onlineClient = shouldUseOnlineMode(window.location)
   ? new OnlineGameClient(simulation, {
@@ -46,43 +72,96 @@ function resize() {
 }
 
 window.addEventListener("resize", resize);
-installCurveballDebug(simulation, view, onlineClient);
+installCurveballDebug(simulation, view, onlineClient, audio, () => ({ ...timingDebug }));
 
 let accumulator = 0;
 let previous = performance.now();
 let tick = 0;
 const fixedDt = 1 / 120;
+const maxCatchUpFrameDt = 1.5;
+const maxFixedStepsPerFrame = 180;
+const maxCarryOverSteps = 2;
+const timingDebug = {
+  overloadedFrames: 0,
+  droppedTime: 0,
+  lastFrameDt: 0,
+  lastSimulatedDt: 0,
+  lastFixedSteps: 0,
+  ballTravel: 0,
+};
+const lastTravelBall = { x: simulation.ball.pos.x, y: simulation.ball.pos.y, z: simulation.ball.pos.z };
+
+function recordBallTravel(reset: boolean, events: readonly SimulationEvent[]) {
+  if (reset || events.some((event) => event.type === "ballReset")) {
+    lastTravelBall.x = simulation.ball.pos.x;
+    lastTravelBall.y = simulation.ball.pos.y;
+    lastTravelBall.z = simulation.ball.pos.z;
+    return;
+  }
+
+  const dx = simulation.ball.pos.x - lastTravelBall.x;
+  const dy = simulation.ball.pos.y - lastTravelBall.y;
+  const dz = simulation.ball.pos.z - lastTravelBall.z;
+  timingDebug.ballTravel += Math.hypot(dx, dy, dz);
+  lastTravelBall.x = simulation.ball.pos.x;
+  lastTravelBall.y = simulation.ball.pos.y;
+  lastTravelBall.z = simulation.ball.pos.z;
+}
 
 function frame(now: number) {
-  const frameDt = Math.min((now - previous) / 1000, 0.05);
+  const rawFrameDt = Math.max((now - previous) / 1000, 0);
+  const frameDt = Math.min(rawFrameDt, maxCatchUpFrameDt);
   previous = now;
+  if (rawFrameDt > maxCatchUpFrameDt) {
+    timingDebug.overloadedFrames += 1;
+    timingDebug.droppedTime += rawFrameDt - maxCatchUpFrameDt;
+  }
   accumulator += frameDt;
+  let fixedSteps = 0;
 
   if (onlineClient) {
-    while (accumulator >= fixedDt) {
+    while (accumulator >= fixedDt && fixedSteps < maxFixedStepsPerFrame) {
       const playerInput = pointer.consumeInput();
       const events = onlineClient.updateFixed(fixedDt, playerInput);
-      view.applySimulationEvents(events);
+      dispatchSimulationEvents(events);
+      recordBallTravel(false, events);
       accumulator -= fixedDt;
       tick += 1;
+      fixedSteps += 1;
     }
-    view.applySimulationEvents(onlineClient.consumeEvents());
+    dispatchSimulationEvents(onlineClient.consumeEvents());
   } else {
-    while (accumulator >= fixedDt) {
+    while (accumulator >= fixedDt && fixedSteps < maxFixedStepsPerFrame) {
       const playerInput = pointer.consumeInput();
       const botInput = simulation.createBotInput(tick);
       if (simulation.state.serving && simulation.state.server === -1 && playerInput.actionPressed) {
         botInput.actionPressed = true;
       }
       const events = simulation.updateFixed(fixedDt, [playerInput, botInput], tick);
-      view.applySimulationEvents(events);
+      dispatchSimulationEvents(events);
+      recordBallTravel(false, events);
       accumulator -= fixedDt;
       tick += 1;
+      fixedSteps += 1;
     }
   }
 
-  onlineClient?.advancePresentation(frameDt);
-  view.updateVisuals(frameDt, simulation, now, {
+  if (accumulator >= fixedDt) {
+    const retained = fixedDt * maxCarryOverSteps;
+    const dropped = Math.max(accumulator - retained, 0);
+    accumulator = Math.min(accumulator, retained);
+    timingDebug.overloadedFrames += 1;
+    timingDebug.droppedTime += dropped;
+  }
+
+  timingDebug.lastFrameDt = rawFrameDt;
+  timingDebug.lastSimulatedDt = fixedSteps * fixedDt;
+  timingDebug.lastFixedSteps = fixedSteps;
+
+  const visualDt = Math.min(rawFrameDt, 0.1);
+  onlineClient?.advancePresentation(visualDt);
+  audio.update(simulation);
+  view.updateVisuals(visualDt, simulation, now, {
     ballOffset: onlineClient?.getBallVisualOffset(),
   });
   hud.update(

@@ -296,8 +296,8 @@ export class GameSimulation {
 
     const limitX = arena.width / 2 - this.ball.radius;
     const limitY = arena.height / 2 - this.ball.radius;
-    applyArenaBounds(this.ball.pos, this.ball.vel, this.ball.spin, limitX, limitY, (axis, z) => {
-      events.push({ type: "wallBounce", axis, z });
+    applyArenaBounds(this.ball.pos, this.ball.vel, this.ball.spin, limitX, limitY, (axis, x, y, z) => {
+      events.push({ type: "wallBounce", axis, x, y, z });
     });
 
     if (this.ball.vel.z < 0 && this.ball.pos.z - this.ball.radius <= this.player.z) {

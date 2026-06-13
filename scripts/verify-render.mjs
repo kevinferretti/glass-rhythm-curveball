@@ -248,8 +248,10 @@ async function verifyViewport(name, viewport) {
   }
 
   const dz = Math.abs(after.ball[2] - before.ball[2]);
-  if (after.serving || dz < 0.25) {
-    throw new Error(`${name} interaction verification failed: ${JSON.stringify({ before, after, dz })}`);
+  const ballTravel = (after.timing?.ballTravel ?? 0) - (before.timing?.ballTravel ?? 0);
+  const minExpectedBallTravel = 3.5;
+  if (after.serving || ballTravel < minExpectedBallTravel) {
+    throw new Error(`${name} interaction verification failed: ${JSON.stringify({ before, after, dz, ballTravel, minExpectedBallTravel })}`);
   }
   assertProjectedFraming(name, after, viewport);
 
@@ -301,6 +303,7 @@ async function verifyViewport(name, viewport) {
 
   return {
     ...stats,
+    ballTravel,
     ballTravelZ: dz,
     nearGoalScreen: after.screen.nearGoal,
     topPaddleY: topReach.player[1],

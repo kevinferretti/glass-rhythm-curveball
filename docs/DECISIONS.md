@@ -34,3 +34,15 @@ Durable decision log for project design choices.
   `npm run verify:balance` runs bot-vs-bot matches and a 30 second perfect-tracking probe, then fails if rally lengths drift back toward infinite defense. The default run is intentionally shorter for local iteration, while `BALANCE_MATCHES=1000` supports deeper audit runs.
 * Use a fixed non-default Vite port for remote development.
   The dev and preview scripts bind to `0.0.0.0:5187` with `--strictPort` so the shared remote URL is predictable. If the port is unavailable, startup fails visibly instead of Vite silently moving to another port that the user cannot reach.
+* Make rhythm audio an event-stream consumer rather than a simulation dependency.
+  `RhythmAudio` lives outside the game rules and reads replayable `SimulationEvent` records plus current state. This keeps Web Audio browser-policy handling, mute persistence, beat quantization, and generated synth voices out of deterministic simulation code while keeping audio cues aligned with serves, hits, bounces, scores, and match end events.
+* Emit full wall-bounce impact coordinates from physics.
+  The collision helper already owns the clamped wall position, so `wallBounce` events now carry `x/y/z` instead of only depth. Rendering can place rings on the struck wall plane and audio can pan wall cues without duplicating collision inference in presentation layers.
+* Use generated scene lighting assets for the glass pass.
+  The project now creates its environment/background and atmospheric panes procedurally in `GameScene` instead of adding image assets. This keeps the prototype self-contained while giving glass materials real reflection/refraction content and making the background visible inside the WebGL scene.
+* Keep juice effects presentation-only and event-driven.
+  Ribbon trails, short visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, and mobile vibration are driven by simulation events or state but do not feed back into gameplay. This preserves deterministic replay behavior while making impacts more readable.
+* Keep fixed-step simulation tied to real elapsed time with a bounded catch-up budget.
+  The browser loop no longer clamps every slow frame to 0.05s because that made low frame rates play in slow motion. It now accepts up to 1.5s of elapsed time per frame, processes up to 180 fixed steps, reports dropped overload time in debug state, and preserves a small residual rather than letting the accumulator grow without bound.
+* Verify render motion with cumulative path distance instead of net depth delta.
+  Net z movement can be small after a bounce even when the ball traveled at full speed. The render probe now reads cumulative ball travel from the debug snapshot and requires meaningful path distance, which catches slow-motion artifacts without failing legitimate bounce timing.

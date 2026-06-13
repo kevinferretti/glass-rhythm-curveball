@@ -15,6 +15,9 @@ type HudUpdateOptions = {
 };
 
 export class HudPresenter {
+  private previousLocalScore: number | undefined;
+  private previousRemoteScore: number | undefined;
+
   constructor(private readonly elements: HudElements) {}
 
   update(state: GameState, ball: Ball, options: HudUpdateOptions = {}) {
@@ -31,6 +34,7 @@ export class HudPresenter {
     this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
     this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);
+    this.updateScorePulse(localScore, remoteScore);
 
     if (options.serveHintOverride) {
       this.elements.serveHintKicker.textContent = options.serveHintOverride.kicker;
@@ -43,6 +47,27 @@ export class HudPresenter {
       this.elements.serveHintAction.textContent = localPlayerServes(state.server, localPlayer) ? "CLICK TO SERVE" : "OPPONENT SERVING";
     }
   }
+
+  private updateScorePulse(localScore: number, remoteScore: number) {
+    if (this.previousLocalScore !== undefined && localScore > this.previousLocalScore) {
+      pulseClass(this.elements.playerTag);
+      pulseClass(this.elements.matchCore);
+    }
+    if (this.previousRemoteScore !== undefined && remoteScore > this.previousRemoteScore) {
+      pulseClass(this.elements.botTag);
+      pulseClass(this.elements.matchCore);
+    }
+
+    this.previousLocalScore = localScore;
+    this.previousRemoteScore = remoteScore;
+  }
+}
+
+function pulseClass(element: HTMLElement) {
+  element.classList.remove("is-score-pulse");
+  void element.offsetWidth;
+  element.classList.add("is-score-pulse");
+  window.setTimeout(() => element.classList.remove("is-score-pulse"), 520);
 }
 
 function localPlayerServes(server: ServerDirection, localPlayer: PlayerIndex) {

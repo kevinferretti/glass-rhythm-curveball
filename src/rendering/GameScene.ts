@@ -43,6 +43,88 @@ function toThreeVector3(value: Vec3) {
   return new THREE.Vector3(value.x, value.y, value.z);
 }
 
+function makeRibbonIndices(pointCount: number) {
+  const indices: number[] = [];
+  for (let i = 0; i < pointCount - 1; i += 1) {
+    const leftA = i * 2;
+    const rightA = leftA + 1;
+    const leftB = leftA + 2;
+    const rightB = leftA + 3;
+    indices.push(leftA, rightA, leftB, rightA, rightB, leftB);
+  }
+  return indices;
+}
+
+function makeEnvironmentTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("Unable to create environment texture canvas.");
+  }
+
+  const vertical = context.createLinearGradient(0, 0, 0, canvas.height);
+  vertical.addColorStop(0, "#061922");
+  vertical.addColorStop(0.45, "#061014");
+  vertical.addColorStop(0.72, "#07191d");
+  vertical.addColorStop(1, "#171114");
+  context.fillStyle = vertical;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  const cyanGlow = context.createRadialGradient(canvas.width * 0.26, canvas.height * 0.42, 0, canvas.width * 0.26, canvas.height * 0.42, 210);
+  cyanGlow.addColorStop(0, "rgba(107, 242, 255, 0.36)");
+  cyanGlow.addColorStop(0.42, "rgba(107, 242, 255, 0.09)");
+  cyanGlow.addColorStop(1, "rgba(107, 242, 255, 0)");
+  context.fillStyle = cyanGlow;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  const amberGlow = context.createRadialGradient(canvas.width * 0.76, canvas.height * 0.58, 0, canvas.width * 0.76, canvas.height * 0.58, 190);
+  amberGlow.addColorStop(0, "rgba(255, 207, 122, 0.28)");
+  amberGlow.addColorStop(0.44, "rgba(255, 207, 122, 0.07)");
+  amberGlow.addColorStop(1, "rgba(255, 207, 122, 0)");
+  context.fillStyle = amberGlow;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  context.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 16; i += 1) {
+    const x = ((i * 73) % canvas.width) + 12;
+    context.strokeStyle = i % 2 === 0 ? "rgba(107, 242, 255, 0.045)" : "rgba(255, 207, 122, 0.035)";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(x, canvas.height * 0.12);
+    context.lineTo((x + 128) % canvas.width, canvas.height * 0.88);
+    context.stroke();
+  }
+  context.globalCompositeOperation = "source-over";
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makeRadialTexture(inner: string, outer: string) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("Unable to create radial texture canvas.");
+  }
+  const gradient = context.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gradient.addColorStop(0, inner);
+  gradient.addColorStop(1, outer);
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function simulationColor(color: SimulationPulseColor): THREE.ColorRepresentation {
   if (color === "cyan") return colors.cyan;
   if (color === "amber") return colors.amber;
@@ -61,21 +143,34 @@ export class GameScene {
 
   private readonly keyLight: THREE.PointLight;
   private readonly farLight: THREE.PointLight;
+  private readonly environmentTexture: THREE.CanvasTexture;
   private readonly playerPaddle: PaddleVisual;
   private readonly botPaddle: PaddleVisual;
   private readonly ballMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshPhysicalMaterial>;
   private readonly trailPoints: THREE.Vector3[] = [];
   private readonly trailGeometry: THREE.BufferGeometry;
   private readonly trailMaterial: THREE.LineBasicMaterial;
+  private readonly trailRibbonGeometry: THREE.BufferGeometry;
+  private readonly trailRibbonMaterial: THREE.MeshBasicMaterial;
+  private readonly trailRibbonPositions = new Float32Array(maxTrailPoints * 2 * 3);
   private readonly waveGeometry: THREE.BufferGeometry;
   private readonly waveMaterial: THREE.LineBasicMaterial;
   private readonly depthFrameMaterial: THREE.LineBasicMaterial;
   private readonly depthFrame: THREE.LineSegments;
   private readonly depthColor = new THREE.Color();
+  private readonly impactHoldPosition = new THREE.Vector3();
+  private impactHoldTimer = 0;
+  private impactHoldDuration = 0.034;
+  private cameraPunch = 0;
+  private ballSquash = 0;
+  private scoreFlash = 0;
   private localPlayer: PlayerIndex = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene.fog = new THREE.FogExp2("#061014", 0.045);
+    this.environmentTexture = makeEnvironmentTexture();
+    this.scene.background = this.environmentTexture;
+    this.scene.environment = this.environmentTexture;
     this.scene.add(this.rails);
 
     this.camera = new THREE.PerspectiveCamera(57, window.innerWidth / window.innerHeight, 0.1, 80);
@@ -93,15 +188,15 @@ export class GameScene {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.03;
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.56, 0.54, 0.16);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.46, 0.48, 0.18);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    const ambient = new THREE.AmbientLight("#b8faff", 0.45);
+    const ambient = new THREE.AmbientLight("#b8faff", 0.34);
     this.scene.add(ambient);
 
     this.keyLight = new THREE.PointLight("#9df6ff", 2.8, 34, 1.5);
@@ -124,8 +219,12 @@ export class GameScene {
         emissiveIntensity: 2.4,
         roughness: 0.08,
         metalness: 0,
+        transmission: 0.24,
+        thickness: 0.36,
+        ior: 1.38,
         clearcoat: 1,
         clearcoatRoughness: 0.08,
+        envMapIntensity: 1.9,
       }),
     );
     this.scene.add(this.ballMesh);
@@ -135,6 +234,20 @@ export class GameScene {
     this.trailGeometry = new THREE.BufferGeometry().setFromPoints(initialTrailPoints);
     this.trailMaterial = makeLineMaterial("#6bf2ff", 0.75);
     this.scene.add(new THREE.Line(this.trailGeometry, this.trailMaterial));
+
+    this.trailRibbonGeometry = new THREE.BufferGeometry();
+    this.trailRibbonGeometry.setAttribute("position", new THREE.BufferAttribute(this.trailRibbonPositions, 3));
+    this.trailRibbonGeometry.setIndex(makeRibbonIndices(maxTrailPoints));
+    this.trailRibbonGeometry.setDrawRange(0, 0);
+    this.trailRibbonMaterial = new THREE.MeshBasicMaterial({
+      color: "#6bf2ff",
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.scene.add(new THREE.Mesh(this.trailRibbonGeometry, this.trailRibbonMaterial));
 
     this.waveGeometry = new THREE.BufferGeometry().setFromPoints(initialTrailPoints);
     this.waveMaterial = makeLineMaterial("#ffcf7a", 0.48);
@@ -189,7 +302,21 @@ export class GameScene {
       } else if (event.type === "pulse") {
         this.makePulse(event.z, simulationColor(event.color), event.maxScale, event.duration);
       } else if (event.type === "wallBounce") {
-        this.makePulse(event.z, event.axis === "x" ? colors.cyanDim : colors.amberDim, 4.4, 0.42);
+        this.makeWallImpactPulse(event.x, event.y, event.z, event.axis, event.axis === "x" ? colors.cyanDim : colors.amberDim);
+        this.registerImpact(event.x, event.y, event.z, 0.22, 0.024);
+        this.vibrate(5);
+      } else if (event.type === "serve") {
+        this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, 0.28, 0.026);
+      } else if (event.type === "paddleHit") {
+        this.makePulse(event.ball.pos.z, event.player === 0 ? colors.cyan : colors.amber, 4.7, 0.34);
+        this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, event.player === this.localPlayer ? 0.48 : 0.34, 0.038);
+        if (event.player === this.localPlayer) {
+          this.vibrate(12);
+        }
+      } else if (event.type === "score") {
+        this.cameraPunch = Math.max(this.cameraPunch, 0.48);
+        this.scoreFlash = Math.max(this.scoreFlash, 1);
+        this.vibrate(32);
       }
     }
   }
@@ -209,6 +336,26 @@ export class GameScene {
     this.pulses.push({ mesh, age: 0, duration, maxScale, material });
   }
 
+  makeWallImpactPulse(x: number, y: number, z: number, axis: "x" | "y", color: THREE.ColorRepresentation) {
+    const material = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.235, 72), material);
+    mesh.position.set(x, y, z);
+    if (axis === "x") {
+      mesh.rotation.y = Math.PI / 2;
+    } else {
+      mesh.rotation.x = Math.PI / 2;
+    }
+    this.scene.add(mesh);
+    this.pulses.push({ mesh, age: 0, duration: 0.36, maxScale: 2.4, material });
+  }
+
   updateVisuals(dt: number, context: VisualContext, now: number, adjustments: VisualAdjustments = {}) {
     const visualBall = adjustments.ballOffset
       ? {
@@ -220,41 +367,63 @@ export class GameScene {
           },
         }
       : context.ball;
+    const displayedBall =
+      this.impactHoldTimer > 0
+        ? {
+            ...visualBall,
+            pos: {
+              x: THREE.MathUtils.lerp(visualBall.pos.x, this.impactHoldPosition.x, this.impactHoldTimer / this.impactHoldDuration),
+              y: THREE.MathUtils.lerp(visualBall.pos.y, this.impactHoldPosition.y, this.impactHoldTimer / this.impactHoldDuration),
+              z: THREE.MathUtils.lerp(visualBall.pos.z, this.impactHoldPosition.z, this.impactHoldTimer / this.impactHoldDuration),
+            },
+          }
+        : visualBall;
     const visualContext: VisualContext =
-      visualBall === context.ball
+      displayedBall === context.ball
         ? context
         : {
             state: context.state,
-            ball: visualBall,
+            ball: displayedBall,
             player: context.player,
             bot: context.bot,
           };
 
+    this.impactHoldTimer = Math.max(0, this.impactHoldTimer - dt);
+    this.cameraPunch = THREE.MathUtils.lerp(this.cameraPunch, 0, 1 - Math.exp(-8.4 * dt));
+    this.ballSquash = THREE.MathUtils.lerp(this.ballSquash, 0, 1 - Math.exp(-12 * dt));
+    this.scoreFlash = THREE.MathUtils.lerp(this.scoreFlash, 0, 1 - Math.exp(-3.8 * dt));
+
     this.updatePaddleMesh(this.playerPaddle, context.player);
     this.updatePaddleMesh(this.botPaddle, context.bot);
-    this.ballMesh.position.set(visualBall.pos.x, visualBall.pos.y, visualBall.pos.z);
+    this.ballMesh.position.set(displayedBall.pos.x, displayedBall.pos.y, displayedBall.pos.z);
     const localPaddle = this.getLocalPaddle(context);
     const remotePaddle = this.getRemotePaddle(context);
-    const nearAmount = this.getBallNearAmount(visualBall, localPaddle, remotePaddle);
+    const nearAmount = this.getBallNearAmount(displayedBall, localPaddle, remotePaddle);
     this.updateReadabilityCues(nearAmount, visualContext, now);
     const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
     const ballMaterial = this.ballMesh.material;
     ballMaterial.emissiveIntensity = THREE.MathUtils.lerp(1.7, 4.6, Math.max(spinAmount, paceAmount, nearAmount * 0.82));
+    const squash = this.ballSquash;
+    this.ballMesh.scale.set(1 + squash * 0.24, 1 + squash * 0.2, 1 + paceAmount * 0.2 - squash * 0.16);
 
     this.trailMaterial.opacity = THREE.MathUtils.lerp(0.42, 0.9, Math.max(paceAmount, nearAmount * 0.6));
+    this.trailRibbonMaterial.opacity = THREE.MathUtils.lerp(0.08, 0.24, Math.max(paceAmount, spinAmount, nearAmount * 0.5));
+    this.trailRibbonMaterial.color.copy(this.depthColor).lerp(colors.pearl, 0.18);
     this.waveMaterial.opacity = THREE.MathUtils.lerp(0.22, 0.66, spinAmount);
     this.waveMaterial.color.copy(colors.amber).lerp(this.depthColor, 0.62 + spinAmount * 0.22);
 
     this.rails.rotation.z = Math.sin(now * 0.00018) * 0.006;
     this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, 2.5 + spinAmount * 0.9, 1 - Math.exp(-2.8 * dt));
     this.farLight.intensity = THREE.MathUtils.lerp(this.farLight.intensity, 2.1 + paceAmount * 0.7, 1 - Math.exp(-2.8 * dt));
+    this.bloomPass.strength = THREE.MathUtils.lerp(0.46, 0.74, Math.max(this.scoreFlash, paceAmount * 0.46));
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, localPaddle.pos.x * 0.055, 1 - Math.exp(-2.5 * dt));
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, localPaddle.pos.y * 0.055, 1 - Math.exp(-2.5 * dt));
-    this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, cameraRig.z, 1 - Math.exp(-2.5 * dt));
+    const side = this.localPlayer === 0 ? -1 : 1;
+    this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, cameraRig.z - side * this.cameraPunch, 1 - Math.exp(-2.5 * dt));
     this.camera.lookAt(localPaddle.pos.x * 0.05, localPaddle.pos.y * 0.05, this.localPlayer === 0 ? 1.6 : -1.6);
 
-    this.updateTrail(visualBall, now);
+    this.updateTrail(displayedBall, now);
     this.updatePulses(dt);
   }
 
@@ -309,12 +478,15 @@ export class GameScene {
   }
 
   private buildArena() {
+    this.buildAtmosphere();
+
     const wallMaterial = new THREE.MeshPhysicalMaterial({
       color: "#9fffff",
       roughness: 0.2,
       metalness: 0,
       transmission: 0.08,
       thickness: 0.42,
+      envMapIntensity: 1.45,
       transparent: true,
       opacity: 0.08,
       side: THREE.DoubleSide,
@@ -351,6 +523,7 @@ export class GameScene {
       roughness: 0.34,
       transmission: 0.1,
       thickness: 0.32,
+      envMapIntensity: 1.3,
       transparent: true,
       opacity: 0.075,
       side: THREE.DoubleSide,
@@ -396,6 +569,29 @@ export class GameScene {
     }
   }
 
+  private buildAtmosphere() {
+    const nearTexture = makeRadialTexture("rgba(107, 242, 255, 0.22)", "rgba(6, 16, 20, 0)");
+    const farTexture = makeRadialTexture("rgba(255, 207, 122, 0.18)", "rgba(6, 16, 20, 0)");
+    const makePlane = (z: number, texture: THREE.CanvasTexture) => {
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(arena.width * 1.65, arena.height * 1.65), material);
+      mesh.position.z = z;
+      mesh.renderOrder = -100;
+      this.scene.add(mesh);
+    };
+
+    makePlane(-arena.wallZ - 0.08, nearTexture);
+    makePlane(arena.wallZ + 0.08, farTexture);
+  }
+
   private makePaddle(color: THREE.ColorRepresentation, z: number, size: number): PaddleVisual {
     const group = new THREE.Group();
     group.position.z = z;
@@ -406,6 +602,7 @@ export class GameScene {
       metalness: 0,
       transmission: 0.38,
       thickness: 0.22,
+      envMapIntensity: 1.72,
       transparent: true,
       opacity: 0.34,
       side: THREE.DoubleSide,
@@ -468,6 +665,7 @@ export class GameScene {
       this.trailPoints.pop();
     }
     this.trailGeometry.setFromPoints(this.trailPoints);
+    this.updateTrailRibbon(ball);
 
     const spinTrailAmount = THREE.MathUtils.clamp(lengthVec2(ball.spin) / physics.maxSpin, 0, 1);
     const wavePoints = this.trailPoints.map((point, index) => {
@@ -480,6 +678,52 @@ export class GameScene {
       return point.clone().addScaledVector(normal, Math.sin(t * Math.PI * 7 + now * 0.013) * (0.035 + spinTrailAmount * 0.12) * (1 - t));
     });
     this.waveGeometry.setFromPoints(wavePoints);
+  }
+
+  private updateTrailRibbon(ball: BallState) {
+    const normal = new THREE.Vector3(-ball.vel.y, ball.vel.x, 0);
+    if (normal.lengthSq() < 0.001) {
+      normal.set(0, 1, 0);
+    }
+    normal.normalize();
+
+    for (let i = 0; i < maxTrailPoints; i += 1) {
+      const point = this.trailPoints[i] ?? this.trailPoints[this.trailPoints.length - 1];
+      const t = i / Math.max(maxTrailPoints - 1, 1);
+      const width = (0.18 + THREE.MathUtils.clamp(lengthVec2(ball.spin) / physics.maxSpin, 0, 1) * 0.08) * (1 - t) + 0.018;
+      const leftOffset = i * 6;
+      const rightOffset = leftOffset + 3;
+      if (!point) {
+        this.trailRibbonPositions.fill(0, leftOffset, rightOffset + 3);
+        continue;
+      }
+
+      this.trailRibbonPositions[leftOffset] = point.x + normal.x * width;
+      this.trailRibbonPositions[leftOffset + 1] = point.y + normal.y * width;
+      this.trailRibbonPositions[leftOffset + 2] = point.z;
+      this.trailRibbonPositions[rightOffset] = point.x - normal.x * width;
+      this.trailRibbonPositions[rightOffset + 1] = point.y - normal.y * width;
+      this.trailRibbonPositions[rightOffset + 2] = point.z;
+    }
+
+    const visibleSegments = Math.max(this.trailPoints.length - 1, 0);
+    this.trailRibbonGeometry.setDrawRange(0, visibleSegments * 6);
+    const positionAttribute = this.trailRibbonGeometry.getAttribute("position");
+    positionAttribute.needsUpdate = true;
+    this.trailRibbonGeometry.computeBoundingSphere();
+  }
+
+  private registerImpact(x: number, y: number, z: number, strength: number, holdDuration: number) {
+    this.impactHoldPosition.set(x, y, z);
+    this.impactHoldDuration = holdDuration;
+    this.impactHoldTimer = Math.max(this.impactHoldTimer, holdDuration);
+    this.cameraPunch = Math.max(this.cameraPunch, strength);
+    this.ballSquash = Math.max(this.ballSquash, strength);
+  }
+
+  private vibrate(duration: number) {
+    if (document.hidden) return;
+    navigator.vibrate?.(duration);
   }
 
   private getBallNearAmount(ball: BallState, player: PaddleState, bot: PaddleState) {

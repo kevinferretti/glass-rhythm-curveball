@@ -13,10 +13,12 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 - [x] Re-run the perfect-tracking player script for 30 seconds and record the score/rally result after gameplay changes.
   Evidence from audit: a scripted player tracked the ball perfectly for 30 seconds and the score remained 0-0 at rally 10+.
   Acceptance note: `npm run verify:balance` now runs a 30 second perfect-tracking probe; after paddle physicality and rally-spin changes it records a 1-0 score, one completed 32-hit rally, and an active 3-hit rally.
-- [ ] Re-test slow renderer behavior and confirm ball motion stays tied to real elapsed time.
+- [x] Re-test slow renderer behavior and confirm ball motion stays tied to real elapsed time.
   Evidence from audit: with slow rendering, the ball crossed the tunnel at roughly 0.5 units/s instead of the configured 10+ units/s.
-- [ ] Tighten `verify-render.mjs` so it fails on slow-motion artifacts.
+  Acceptance note: `npm run verify:render` now records cumulative ball path travel from debug state and passed under the slow software-rendered browser probe with 13.88+ units of ball travel across all viewports.
+- [x] Tighten `verify-render.mjs` so it fails on slow-motion artifacts.
   Evidence from audit: the current movement threshold accepts `dz > 0.25` after 1.25 seconds, which allowed the slow-renderer problem to pass.
+  Acceptance note: render verification now compares cumulative ball path travel before/after interaction and requires at least 3.5 units, avoiding false passes from tiny net z movement while remaining robust to bounces.
 
 ## Critical Gameplay And Mechanical Fixes
 
@@ -40,9 +42,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: serve flicks still create readable spin, and shared velocity logic is covered by tests or deterministic verification.
   Acceptance note: serves continue to call `launchBall(..., server.recentSwipe, ...)`, sharing the same smoothed velocity path as rally hits; `npm run verify:simulation` and `npm run verify:balance` cover deterministic behavior.
 
-- [ ] Prevent game slow motion below 20 fps.
+- [x] Prevent game slow motion below 20 fps.
   Problem: `main.ts` clamps frame delta to 0.05s, so simulated time falls behind real time instead of catching up when rendering is slow.
   Acceptance: fixed-step simulation catches up within a bounded step budget, reports overload if needed, and remains fair across low-frame-rate devices.
+  Acceptance note: the main loop now accumulates real elapsed time up to a 1.5s cap, processes up to 180 fixed steps per rendered frame, retains only a small residual on overload, and exposes overload/drop counters plus cumulative ball travel through the debug snapshot.
 
 - [ ] Make the bot serve automatically after it wins a point.
   Problem: the only current path to `serve()` is a player click, so bot-won points wait for the player to click.
@@ -52,19 +55,22 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Problem: touch serve fires on `pointerdown`, before a flick gesture can exist.
   Acceptance: touch can aim, flick, and release or tap with spin behavior that matches the intended control scheme.
 
-- [ ] Set canvas touch gesture behavior explicitly.
+- [x] Set canvas touch gesture behavior explicitly.
   Problem: `touch-action` is not set on the canvas, so mobile browsers may consume drag gestures.
   Acceptance: drag gestures are consistently delivered to the game on mobile browsers.
+  Acceptance note: the game canvas now sets `touch-action: none`, so browser panning/zooming gestures do not consume paddle drags.
 
 ## Presentation And Rendering Fixes
 
-- [ ] Replace or expose the dead CSS background.
+- [x] Replace or expose the dead CSS background.
   Problem: the opaque WebGL canvas renders pure black, hiding the cyan/amber radial gradients in CSS.
   Acceptance: the intended background is visible either in-scene or through transparent composition, with screenshots confirming the result.
+  Acceptance note: `GameScene` now builds a procedural equirectangular background plus in-scene cyan/amber atmospheric panes, so the visual background is owned by the rendered scene instead of hidden CSS.
 
-- [ ] Add an environment map for glass materials.
+- [x] Add an environment map for glass materials.
   Problem: materials use transmission/clearcoat, but without an environment map there is little for the glass to refract.
   Acceptance: glass surfaces visibly refract/reflect the scene direction without sacrificing readability.
+  Acceptance note: the same generated environment texture is assigned to `scene.environment`, and glass walls, paddles, and ball materials now use explicit environment intensity.
 
 - [ ] Move the gameplay `baseSpeed` constant out of the renderer.
   Problem: gameplay speed belongs in shared config or simulation ownership, not `GameScene`.
@@ -82,9 +88,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Problem: the trail allocates many vectors and new buffer attributes per frame.
   Acceptance: trail rendering avoids per-frame allocation hot paths.
 
-- [ ] Spawn wall-hit pulse rings at the impact point.
+- [x] Spawn wall-hit pulse rings at the impact point.
   Problem: rings currently spawn at the tunnel center axis rather than the wall impact point.
   Acceptance: visual impact position matches collision position.
+  Acceptance note: wall-bounce simulation events now include clamped `x/y/z` impact coordinates; render pulses are oriented on the struck wall plane at that position.
 
 - [ ] Add focused tests for pure physics helpers.
   Problem: physics helpers are pure enough to test, but there are no unit tests.
@@ -100,13 +107,15 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 
 ## High-Impact Direction Checklist
 
-- [ ] Make "Rhythm" real with procedural beat-locked audio.
+- [x] Make "Rhythm" real with procedural beat-locked audio.
   Direction: add a Web Audio synth bed with glass mallets, soft four-on-the-floor, and quantized paddle hits, wall bounces, score pulses, and visual effects.
   Acceptance: audio is procedural, reacts to gameplay, and can be muted or resumed under browser audio policies.
+  Acceptance note: `RhythmAudio` owns a Web Audio bed with soft kick pulses, procedural glass tones/noise, quantized serve/hit/wall/score/match cues, gesture-based resume, persistent mute, and a HUD audio toggle.
 
-- [ ] Sync rally intensity to audio and visual layers.
+- [x] Sync rally intensity to audio and visual layers.
   Direction: rally count adds instrument layers, ball depth drives a filter sweep, and existing pulses sync to musical bars.
   Acceptance: rallies feel like they build musically without overwhelming gameplay readability.
+  Acceptance note: rally count adds offbeat mallet/noise layers, ball depth/spin/pace drive the audio filter, and event cues are quantized to beat subdivisions while render hit pulses remain tied to simulation events.
 
 - [ ] Add late-breaking spin as a second spin type.
   Direction: keep current early curve for readability, while faster flicks buy a late snap.
@@ -121,9 +130,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: tuning targets average rallies around 6-10 hits instead of infinite rallies.
   Acceptance note: `npm run verify:balance` runs a default 120-match bot-vs-bot check for local speed and reports distribution buckets; set `BALANCE_MATCHES=1000` for the deeper audit run.
 
-- [ ] Add a "juice + glass" presentation pass.
+- [x] Add a "juice + glass" presentation pass.
   Direction: environment map, thicker lines or ribbon trails, short hit-stop, ball squash-stretch, camera micro-punch, wall impact rings, in-scene background gradient, score-slam HUD, and mobile haptics.
   Acceptance: each effect supports impact readability and can be tuned or disabled if it hurts performance.
+  Acceptance note: the render pass now includes a generated environment/background, pooled ribbon trail geometry, short visual impact hold, ball squash/stretch, camera punch, impact-position wall rings, HUD score slam, and `navigator.vibrate` hooks for mobile feedback.
 
 - [ ] Add adaptive quality for a stable performance floor.
   Direction: adaptive resolution scaling, mobile DPR cap around 1.5, cached bot prediction, and pooled trail buffers.
@@ -140,6 +150,7 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 ## Suggested Sequence
 
 - [x] Fix the competitive core first: paddle physicality, reliable swipe velocity, inducible misses, and balance harness.
-- [ ] Add procedural rhythm audio and the glass/impact presentation pass together.
+- [x] Add procedural rhythm audio and the glass/impact presentation pass together.
+  Acceptance note: the audio and render layers both consume the replayable simulation event stream; this chunk added procedural rhythm audio, generated glass environment lighting, impact-position pulses, ribbon trails, score/haptic feedback, and browser-policy-safe mute/resume.
 - [ ] Build the performance floor and adaptive quality layer.
 - [ ] Add match presentation, shareability, and longer-term online rollback.

@@ -1,7 +1,17 @@
+import type { RhythmAudio } from "../audio/RhythmAudio";
 import type { GameSimulation } from "../game/GameSimulation";
 import type { OnlineGameClient } from "../multiplayer/OnlineGameClient";
 import type { GameScene } from "../rendering/GameScene";
 import type { ScreenBounds } from "../types";
+
+type TimingDebugState = {
+  overloadedFrames: number;
+  droppedTime: number;
+  lastFrameDt: number;
+  lastSimulatedDt: number;
+  lastFixedSteps: number;
+  ballTravel: number;
+};
 
 declare global {
   interface Window {
@@ -15,6 +25,8 @@ declare global {
         serveBallZ: number;
         rally: number;
         paddleLimit: [number, number];
+        audio?: ReturnType<RhythmAudio["getDebugState"]>;
+        timing?: TimingDebugState;
         online?: ReturnType<OnlineGameClient["getNetworkDebug"]>;
         screen: {
           viewport: [number, number];
@@ -31,7 +43,13 @@ declare global {
   }
 }
 
-export function installCurveballDebug(simulation: GameSimulation, view: GameScene, onlineClient?: OnlineGameClient) {
+export function installCurveballDebug(
+  simulation: GameSimulation,
+  view: GameScene,
+  onlineClient?: OnlineGameClient,
+  audio?: RhythmAudio,
+  getTimingDebug?: () => TimingDebugState,
+) {
   window.__curveballDebug = {
     snapshot: () => {
       const paddleLimit = simulation.getPaddleLimit(simulation.player);
@@ -44,6 +62,8 @@ export function installCurveballDebug(simulation: GameSimulation, view: GameScen
         serveBallZ: simulation.getServeBallZ(),
         rally: simulation.state.rally,
         paddleLimit,
+        audio: audio?.getDebugState(),
+        timing: getTimingDebug?.(),
         online: onlineClient?.getNetworkDebug(),
         screen: {
           viewport: [window.innerWidth, window.innerHeight],

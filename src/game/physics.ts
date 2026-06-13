@@ -1,7 +1,7 @@
 import { physics } from "../config";
 import { clamp, type Vec2, type Vec3 } from "./vector";
 
-export type WallPulseEmitter = (axis: "x" | "y", z: number) => void;
+export type WallPulseEmitter = (axis: "x" | "y", x: number, y: number, z: number) => void;
 
 export function smoothRamp(value: number, min: number, max: number) {
   const t = clamp((value - min) / (max - min), 0, 1);
@@ -35,13 +35,13 @@ export function applyArenaBounds(
     vel.x = -Math.abs(vel.x) * physics.wallBounce;
     spin.x *= physics.wallSpinBounce;
     wallHit = true;
-    emitWallPulse?.("x", pos.z);
+    emitWallPulse?.("x", pos.x, pos.y, pos.z);
   } else if (pos.x < -limitX) {
     pos.x = -limitX;
     vel.x = Math.abs(vel.x) * physics.wallBounce;
     spin.x *= physics.wallSpinBounce;
     wallHit = true;
-    emitWallPulse?.("x", pos.z);
+    emitWallPulse?.("x", pos.x, pos.y, pos.z);
   }
 
   if (pos.y > limitY) {
@@ -49,13 +49,13 @@ export function applyArenaBounds(
     vel.y = -Math.abs(vel.y) * physics.wallBounce;
     spin.y *= physics.wallSpinBounce;
     wallHit = true;
-    emitWallPulse?.("y", pos.z);
+    emitWallPulse?.("y", pos.x, pos.y, pos.z);
   } else if (pos.y < -limitY) {
     pos.y = -limitY;
     vel.y = Math.abs(vel.y) * physics.wallBounce;
     spin.y *= physics.wallSpinBounce;
     wallHit = true;
-    emitWallPulse?.("y", pos.z);
+    emitWallPulse?.("y", pos.x, pos.y, pos.z);
   }
 
   if (!wallHit) return;

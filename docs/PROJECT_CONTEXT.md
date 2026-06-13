@@ -18,6 +18,19 @@ Durable project knowledge for future contributors and agents.
   * `src/game/vector.ts` provides the small vector math needed by the sim without importing Three.js.
   * `GameSimulation.updateFixed()` consumes per-player `PlayerInput` structs and emits replayable `SimulationEvent` records instead of invoking render callbacks.
   * `GameScene` owns only visual objects and consumes simulation state/events for mesh updates, pulses, and trail clearing.
+  * Wall-bounce events include clamped `x/y/z` impact coordinates, allowing render and audio consumers to place feedback at the real collision point while keeping collision logic in `src/game/physics.ts`.
+* Procedural rhythm audio is owned by `src/audio/RhythmAudio.ts`.
+  * It consumes the same `SimulationEvent` stream as rendering for quantized serve, paddle-hit, wall-bounce, score, and match-end cues.
+  * The music bed is generated with Web Audio nodes, resumes only after a user gesture, persists mute state in local storage, and exposes a compact HUD toggle.
+  * Rally count adds audio layers, while ball depth/spin/pace drive the bed filter so the "Rhythm" identity is gameplay-reactive rather than a static loop.
+* The current glass/impact presentation pass is render-owned:
+  * `GameScene` generates a procedural equirectangular environment/background texture and assigns it to `scene.environment` for glass materials.
+  * Atmospheric cyan/amber panes, environment intensity on glass walls/paddles/ball, pooled ribbon trail geometry, visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, impact-position wall rings, and mobile vibration hooks are presentation-only effects driven by simulation state/events.
+  * `#game` sets `touch-action: none` so browser gestures do not consume paddle drags on touch devices.
+* The browser fixed-step loop catches up to real elapsed time with a bounded budget instead of clamping all slow frames to 0.05s.
+  * `src/main.ts` caps a single catch-up frame at 1.5s and processes at most 180 fixed steps before retaining only a small residual, which keeps low frame rates from turning into permanent slow motion while still avoiding an unbounded spiral.
+  * The debug snapshot exposes timing overload counts, dropped time, last frame/simulated durations, fixed steps, and cumulative ball path travel.
+  * `npm run verify:render` uses cumulative ball path travel rather than net z displacement, so bounces do not mask real movement and tiny slow-motion drift no longer passes.
 * Paddle control is a shared gameplay rule, not a browser-only presentation detail.
   * `paddles.maxSpeed` and `paddles.maxAcceleration` define the default physical paddle response for local play.
   * `PlayerInput.maxSpeed` and `PlayerInput.maxAcceleration` can cap or tune specific controllers, including online authority and deterministic bots.
