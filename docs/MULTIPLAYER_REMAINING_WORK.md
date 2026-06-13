@@ -51,7 +51,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Human online paddles now use `28` max speed and `520` max acceleration, while solo online bot rooms keep the deterministic bot's practice-mode movement profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or reverting to near-teleport caps.
 - [x] Tune opponent interpolation delay bounds after local control feels right.
   Opponent interpolation now uses explicit bounds: about two 30 Hz samples for low-latency paths, a nominal VPS profile under 100 ms, and a 150 ms cap for noisy paths. `npm run verify:multiplayer` guards the delay profile.
-- [ ] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
+- [x] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
+  Ball correction now uses an adaptive 75-160 ms visual blend based on correction size, and corrections above `2.25` arena units hard-snap instead of hiding miss-sized divergence. `npm run verify:multiplayer` guards the policy against returning to the previous large threshold.
 - [ ] Decide whether online practice and ranked should use identical paddle physicality.
 - [ ] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
 

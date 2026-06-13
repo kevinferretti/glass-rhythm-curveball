@@ -14,6 +14,11 @@ import {
   type TransportChannel,
 } from "../src/multiplayer/protocol";
 import { lengthVec2 } from "../src/game/vector";
+import {
+  ballCorrectionPolicy,
+  blendSecondsForCorrectionDistance,
+  shouldHardSnapBallCorrection,
+} from "../src/multiplayer/correctionPolicy";
 import { opponentInterpolationDelayMs, opponentInterpolationDelayTicks } from "../src/multiplayer/interpolation";
 
 type MessagePredicate = (message: ServerMessage) => boolean;
@@ -179,6 +184,38 @@ function assertOpponentInterpolationDelayProfile() {
 }
 
 assertOpponentInterpolationDelayProfile();
+
+function assertBallCorrectionPolicy() {
+  const smallCorrectionSeconds = blendSecondsForCorrectionDistance(ballCorrectionPolicy.smallDistance * 0.5);
+  const measuredCorrectionSeconds = blendSecondsForCorrectionDistance(ballCorrectionPolicy.largeDistance);
+  const missSizedCorrection = paddles.size * 1.12;
+
+  if (smallCorrectionSeconds < 0.06 || smallCorrectionSeconds > 0.09) {
+    throw new Error(`Small online ball corrections should clear quickly without popping: ${smallCorrectionSeconds}`);
+  }
+  if (measuredCorrectionSeconds <= smallCorrectionSeconds || measuredCorrectionSeconds > 0.17) {
+    throw new Error(`Large blended ball corrections should be slower but still short-lived: ${JSON.stringify({ smallCorrectionSeconds, measuredCorrectionSeconds })}`);
+  }
+  if (ballCorrectionPolicy.hardSnapDistance > missSizedCorrection) {
+    throw new Error(
+      `Ball correction hard-snap threshold should stay near paddle scale, not hide miss-sized divergence: ${JSON.stringify({
+        hardSnapDistance: ballCorrectionPolicy.hardSnapDistance,
+        missSizedCorrection,
+      })}`,
+    );
+  }
+  if (ballCorrectionPolicy.hardSnapDistance < paddles.size * 0.95) {
+    throw new Error(`Ball correction hard-snap threshold should not snap normal paddle-scale blends too early: ${ballCorrectionPolicy.hardSnapDistance}`);
+  }
+  if (!shouldHardSnapBallCorrection(ballCorrectionPolicy.hardSnapDistance + 0.001, true)) {
+    throw new Error(`Ball correction threshold did not hard-snap once exceeded: ${ballCorrectionPolicy.hardSnapDistance}`);
+  }
+  if (shouldHardSnapBallCorrection(ballCorrectionPolicy.hardSnapDistance + 0.001, false)) {
+    throw new Error("Ball correction hard snap should not run when correction blending is disabled for reset events.");
+  }
+}
+
+assertBallCorrectionPolicy();
 
 const server = new CurveballRoomServer();
 const { port } = await server.listen({ host: "127.0.0.1", port: 0 });

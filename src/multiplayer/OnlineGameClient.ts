@@ -2,6 +2,13 @@ import { GameSimulation } from "../game/GameSimulation";
 import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 import { cloneVec3, lengthVec3, type Vec2, type Vec3 } from "../game/vector";
 import { multiplayer } from "../config";
+import {
+  ballCorrectionOffset,
+  ballCorrectionPolicy,
+  blendSecondsForCorrectionDistance,
+  shouldHardSnapBallCorrection,
+  shouldSampleBallCorrection,
+} from "./correctionPolicy";
 import { opponentInterpolationDelayTicks } from "./interpolation";
 import {
   makeEnvelope,
@@ -75,8 +82,6 @@ const inputSendIntervalTicks = 2;
 const maxHistoryTicks = networkTickRate * 6;
 const localPredictionSnapshotHoldTicks = Math.round(networkTickRate * 0.75);
 const predictedEventDedupeWindowTicks = Math.round(networkTickRate * 0.35);
-const correctionBlendSeconds = 0.12;
-const hardCorrectionDistance = 5.5;
 const defaultRemoteInput: PlayerInput = {
   targetX: 0,
   targetY: 0,
@@ -198,6 +203,7 @@ export class OnlineGameClient {
   private readonly predictedEventsByTick = new Map<number, SimulationEvent[]>();
   private readonly remotePaddleSamples: RemotePaddleSample[] = [];
   private readonly ballVisualOffset: Vec3 = { x: 0, y: 0, z: 0 };
+  private ballCorrectionBlendSeconds = ballCorrectionPolicy.minBlendSeconds;
   private status = "CONNECTING";
   private assignedPlayer: PlayerIndex = 0;
   private connected = false;
@@ -385,15 +391,13 @@ export class OnlineGameClient {
   }
 
   advancePresentation(dt: number) {
-    const amount = 1 - Math.exp(-dt / correctionBlendSeconds);
+    const amount = 1 - Math.exp(-dt / this.ballCorrectionBlendSeconds);
     this.ballVisualOffset.x += (0 - this.ballVisualOffset.x) * amount;
     this.ballVisualOffset.y += (0 - this.ballVisualOffset.y) * amount;
     this.ballVisualOffset.z += (0 - this.ballVisualOffset.z) * amount;
 
-    if (lengthVec3(this.ballVisualOffset) < 0.001) {
-      this.ballVisualOffset.x = 0;
-      this.ballVisualOffset.y = 0;
-      this.ballVisualOffset.z = 0;
+    if (lengthVec3(this.ballVisualOffset) < ballCorrectionPolicy.settleDistance) {
+      this.clearBallVisualOffset();
     }
   }
 
@@ -549,9 +553,14 @@ export class OnlineGameClient {
   private initializeFromAuthoritativeModel(model: GameModel, tick: number) {
     this.simulation.applyModelSnapshot(model);
     this.predictedTick = tick;
+    this.clearBallVisualOffset();
+  }
+
+  private clearBallVisualOffset() {
     this.ballVisualOffset.x = 0;
     this.ballVisualOffset.y = 0;
     this.ballVisualOffset.z = 0;
+    this.ballCorrectionBlendSeconds = ballCorrectionPolicy.minBlendSeconds;
   }
 
   private reconcileToAuthoritativeModel(model: GameModel, tick: number, serverTime: number, blendCorrection: boolean) {
@@ -709,31 +718,26 @@ export class OnlineGameClient {
   }
 
   private applyBallCorrectionBlend(before: Vec3, after: Vec3, blendCorrection: boolean) {
-    const correction = {
-      x: before.x - after.x,
-      y: before.y - after.y,
-      z: before.z - after.z,
-    };
+    const correction = ballCorrectionOffset(before, after);
     const distance = lengthVec3(correction);
     this.lastCorrectionDistance = distance;
     this.maxCorrectionDistance = Math.max(this.maxCorrectionDistance, distance);
-    if (distance >= 0.01) {
+    if (shouldSampleBallCorrection(distance)) {
       this.correctionSamples += 1;
     }
-    const hardCorrection = blendCorrection && distance > hardCorrectionDistance;
+    const hardCorrection = shouldHardSnapBallCorrection(distance, blendCorrection);
     if (hardCorrection) {
       this.hardCorrections += 1;
     }
 
     if (!blendCorrection || this.simulation.state.serving || this.simulation.state.winner || hardCorrection) {
-      this.ballVisualOffset.x = 0;
-      this.ballVisualOffset.y = 0;
-      this.ballVisualOffset.z = 0;
+      this.clearBallVisualOffset();
       return;
     }
 
-    if (distance < 0.01) return;
+    if (!shouldSampleBallCorrection(distance)) return;
     this.blendedCorrections += 1;
+    this.ballCorrectionBlendSeconds = blendSecondsForCorrectionDistance(distance);
     this.ballVisualOffset.x += correction.x;
     this.ballVisualOffset.y += correction.y;
     this.ballVisualOffset.z += correction.z;
