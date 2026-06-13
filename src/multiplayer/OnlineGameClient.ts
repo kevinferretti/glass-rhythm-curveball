@@ -9,14 +9,20 @@ import {
   shouldHardSnapBallCorrection,
   shouldSampleBallCorrection,
 } from "./correctionPolicy";
+import { HostAuthoritativeP2PRoom } from "./HostAuthoritativeP2PRoom";
+import { clonePlayerInput, withOnlinePaddleLimit } from "./inputSanitization";
 import { opponentInterpolationDelayTicks } from "./interpolation";
+import { PeerConnectionAdapter, type PeerConnectionStatus } from "./PeerConnectionAdapter";
 import {
   makeEnvelope,
   networkTickRate,
   paddleSampleRate,
   protocolVersion,
   type ClientMessage,
+  type NetworkEnvelope,
   type NetworkPaddleSample,
+  type P2PSignal,
+  type RoomPlayer,
   type ServerEnvelope,
   type ServerMessage,
   type TransportChannel,
@@ -26,6 +32,8 @@ type OnlineGameClientOptions = {
   url: string;
   roomCode?: string;
   botOpponent?: boolean;
+  p2pDirect?: boolean;
+  peerConnectionConfiguration?: RTCConfiguration;
   onRoomCode?: (roomCode: string) => void;
   onPlayerAssigned?: (player: PlayerIndex) => void;
 };
@@ -53,6 +61,8 @@ type StoredRoomSession = {
 export type NetworkDebugSnapshot = {
   roomCode: string;
   localPlayer: PlayerIndex;
+  transportRoute: string;
+  p2pStatus: string;
   ready: boolean;
   connected: boolean;
   status: string;
@@ -97,29 +107,10 @@ const emptyLocalInput: PlayerInput = {
   maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
 };
 
-function cloneInput(input: PlayerInput): PlayerInput {
-  return {
-    targetX: input.targetX,
-    targetY: input.targetY,
-    pointerActive: input.pointerActive,
-    actionPressed: Boolean(input.actionPressed),
-    maxSpeed: input.maxSpeed,
-    maxAcceleration: input.maxAcceleration,
-  };
-}
-
 function fallbackInput(input: PlayerInput): PlayerInput {
   return {
-    ...cloneInput(input),
+    ...clonePlayerInput(input),
     actionPressed: false,
-  };
-}
-
-function withOnlinePaddleLimit(input: PlayerInput): PlayerInput {
-  return {
-    ...cloneInput(input),
-    maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
-    maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
   };
 }
 
@@ -192,6 +183,8 @@ function eventsMatch(left: SimulationEvent, right: SimulationEvent) {
 
 export class OnlineGameClient {
   private socket?: WebSocket;
+  private peer?: PeerConnectionAdapter<ClientMessage | ServerMessage, ClientMessage | ServerMessage>;
+  private p2pHostRoom?: HostAuthoritativeP2PRoom;
   private sequence = 0;
   private lastUnreliableSequence = -1;
   private lastSnapshotTick = -1;
@@ -211,6 +204,10 @@ export class OnlineGameClient {
   private ready = false;
   private roomCode = "";
   private playingBot = false;
+  private players: RoomPlayer[] = [];
+  private p2pDirectActive = false;
+  private p2pOfferStarted = false;
+  private p2pStatus = "OFF";
   private reconnectToken = "";
   private reconnectAttempts = 0;
   private attemptedResume = false;
@@ -270,6 +267,8 @@ export class OnlineGameClient {
     return {
       roomCode: this.roomCode,
       localPlayer: this.assignedPlayer,
+      transportRoute: this.transportRoute(),
+      p2pStatus: this.p2pStatus,
       ready: this.ready,
       connected: this.connected,
       status: this.status,
@@ -345,6 +344,9 @@ export class OnlineGameClient {
       this.socket = undefined;
       this.connected = false;
       this.ready = false;
+      if (this.peer || this.p2pDirectActive) {
+        this.closePeerConnection("SIGNALING CLOSED");
+      }
       this.stopPing();
       if (this.roomCode && this.reconnectToken) {
         this.status = "RECONNECTING";
@@ -361,7 +363,13 @@ export class OnlineGameClient {
 
   updateFixed(dt: number, input: PlayerInput) {
     const onlineInput = withOnlinePaddleLimit(input);
-    this.lastLocalInput = cloneInput(onlineInput);
+    this.lastLocalInput = clonePlayerInput(onlineInput);
+    if (this.p2pHostRoom && this.p2pDirectActive) {
+      const events = this.p2pHostRoom.updateFixed(dt, onlineInput);
+      this.predictedTick = this.p2pHostRoom.currentTick;
+      return events;
+    }
+
     this.sendInput(this.predictedTick, onlineInput);
     if (!this.ready) return [];
 
@@ -378,6 +386,17 @@ export class OnlineGameClient {
   }
 
   sendInput(tick: number, input: PlayerInput) {
+    if (this.p2pDirectActive && this.assignedPlayer === 1) {
+      if (!this.roomCode) return;
+      if (!input.actionPressed && tick % inputSendIntervalTicks !== 0) return;
+      this.sendPeer("unreliableSequenced", {
+        type: "input",
+        tick,
+        input,
+      });
+      return;
+    }
+
     if (!this.connected || !this.roomCode) return;
     if (!input.actionPressed && tick % inputSendIntervalTicks !== 0) return;
     this.send("unreliableSequenced", {
@@ -425,10 +444,14 @@ export class OnlineGameClient {
       this.lastUnreliableSequence = envelope.sequence;
     }
 
-    this.handleMessage(envelope.message);
+    this.handleMessage(envelope.message, "server");
   }
 
-  private handleMessage(message: ServerMessage) {
+  private handleMessage(message: ServerMessage, source: "server" | "peer") {
+    if (source === "server" && this.shouldIgnoreServerAuthorityMessage(message)) {
+      return;
+    }
+
     if (message.type === "hello") {
       this.syncClockFromServerTime(message.serverTime);
       return;
@@ -438,6 +461,7 @@ export class OnlineGameClient {
       this.roomCode = message.roomCode;
       this.assignedPlayer = message.playerIndex;
       this.playingBot = this.remotePlayerIsBot(message.players, message.playerIndex);
+      this.players = message.players;
       this.reconnectToken = message.reconnectToken;
       this.attemptedResume = false;
       this.ready = false;
@@ -448,11 +472,13 @@ export class OnlineGameClient {
       this.options.onRoomCode?.(message.roomCode);
       this.options.onPlayerAssigned?.(message.playerIndex);
       this.status = message.type === "roomCreated" ? "WAITING FOR OPPONENT" : "WAITING FOR MATCH";
+      this.ensurePeerConnection();
       return;
     }
 
     if (message.type === "roomReady") {
       this.roomCode = message.roomCode;
+      this.players = message.players;
       this.ready = true;
       this.syncClockFromServerTime(message.serverTime);
       this.localInputHistory.clear();
@@ -460,6 +486,14 @@ export class OnlineGameClient {
       this.reconcileToAuthoritativeModel(message.model, message.tick, message.serverTime, false);
       this.seedRemotePaddleFromModel(message.model, message.tick, message.serverTime);
       this.status = "";
+      if (source === "server") {
+        this.startPeerNegotiation();
+      }
+      return;
+    }
+
+    if (message.type === "p2pSignal") {
+      this.acceptPeerSignal(message.signal);
       return;
     }
 
@@ -507,12 +541,18 @@ export class OnlineGameClient {
 
     if (message.type === "playerDisconnected") {
       this.ready = false;
+      if (this.peer || this.p2pDirectActive) {
+        this.closePeerConnection("PEER DISCONNECTED");
+      }
       this.status = "OPPONENT RECONNECTING";
       return;
     }
 
     if (message.type === "playerLeft") {
       this.ready = false;
+      if (this.peer || this.p2pDirectActive) {
+        this.closePeerConnection("PEER LEFT");
+      }
       this.status = "OPPONENT LEFT";
       return;
     }
@@ -523,6 +563,11 @@ export class OnlineGameClient {
     }
 
     if (message.type === "error") {
+      if (this.isP2PError(message.code)) {
+        this.p2pStatus = message.code.toUpperCase();
+        return;
+      }
+
       const preferredRoomCode = this.roomCode || this.options.roomCode;
       if ((message.code === "resume_denied" || message.code === "room_not_found") && this.options.botOpponent) {
         if (preferredRoomCode) {
@@ -549,6 +594,169 @@ export class OnlineGameClient {
       this.ready = false;
       this.status = message.message.toUpperCase();
     }
+  }
+
+  private ensurePeerConnection() {
+    if (!this.options.p2pDirect || this.playingBot) return false;
+    if (this.peer) return true;
+    if (typeof RTCPeerConnection === "undefined") {
+      this.p2pStatus = "UNSUPPORTED";
+      return false;
+    }
+
+    this.p2pStatus = "WAITING";
+    this.peer = new PeerConnectionAdapter<ClientMessage | ServerMessage, ClientMessage | ServerMessage>({
+      role: this.assignedPlayer === 0 ? "offerer" : "answerer",
+      configuration: this.options.peerConnectionConfiguration,
+      onSignal: (signal) => {
+        this.send("reliable", { type: "p2pSignal", signal });
+      },
+      onMessage: (channel, envelope) => {
+        this.handlePeerEnvelope(channel, envelope);
+      },
+      onChannelOpen: () => {
+        this.activatePeerRoomIfReady();
+      },
+      onPeerReady: () => {
+        this.activatePeerRoomIfReady();
+      },
+      onStatusChange: (status) => {
+        this.recordPeerStatus(status);
+      },
+      onError: (error) => {
+        this.recordPeerError(error);
+      },
+    });
+    return true;
+  }
+
+  private startPeerNegotiation() {
+    if (!this.ensurePeerConnection() || !this.peer || this.p2pDirectActive) return;
+    this.p2pStatus = "NEGOTIATING";
+    if (this.assignedPlayer !== 0 || this.p2pOfferStarted) return;
+
+    this.p2pOfferStarted = true;
+    void this.peer.createOffer().catch((error) => {
+      this.recordPeerError(error instanceof Error ? error : new Error("Unable to create P2P offer."));
+    });
+  }
+
+  private acceptPeerSignal(signal: P2PSignal) {
+    if (!this.ensurePeerConnection() || !this.peer) return;
+    this.p2pStatus = this.p2pDirectActive ? "DIRECT" : "NEGOTIATING";
+    void this.peer
+      .acceptSignal(signal)
+      .then(() => {
+        this.activatePeerRoomIfReady();
+      })
+      .catch((error) => {
+        this.recordPeerError(error instanceof Error ? error : new Error("Unable to accept P2P signal."));
+      });
+  }
+
+  private activatePeerRoomIfReady() {
+    if (!this.peer?.isReady || this.p2pDirectActive || this.playingBot || !this.roomCode) return;
+
+    this.p2pDirectActive = true;
+    this.p2pStatus = "DIRECT";
+    this.localInputHistory.clear();
+    this.predictedEventsByTick.clear();
+    this.remotePaddleSamples.splice(0);
+    this.pendingLocalPredictionTick = undefined;
+    this.lastSnapshotTick = -1;
+    this.lastEventTick = -1;
+
+    if (this.assignedPlayer === 0) {
+      this.p2pHostRoom = new HostAuthoritativeP2PRoom({
+        simulation: this.simulation,
+        roomCode: this.roomCode,
+        players: this.players,
+        startTick: this.predictedTick,
+        send: (channel, message) => {
+          this.sendPeer(channel, message);
+        },
+      });
+      this.ready = true;
+      this.status = "";
+      this.p2pHostRoom.announceReady();
+      return;
+    }
+
+    this.ready = false;
+    this.status = "SYNCING DIRECT";
+  }
+
+  private handlePeerEnvelope(channel: TransportChannel, envelope: NetworkEnvelope<ClientMessage | ServerMessage>) {
+    if (this.assignedPlayer === 0 && this.p2pHostRoom) {
+      const message = envelope.message as ClientMessage;
+      this.p2pHostRoom.receiveMessage(message);
+      return;
+    }
+
+    const message = envelope.message as ServerMessage;
+    this.handleMessage(message, "peer");
+  }
+
+  private sendPeer(channel: TransportChannel, message: ClientMessage | ServerMessage) {
+    if (!this.peer?.isReady) return;
+    try {
+      this.peer.sendMessage(channel, message);
+    } catch (error) {
+      this.recordPeerError(error instanceof Error ? error : new Error("Unable to send P2P message."));
+    }
+  }
+
+  private recordPeerStatus(status: PeerConnectionStatus) {
+    if (!this.peer) return;
+    if (status === "failed" || status === "closed") {
+      this.closePeerConnection(status === "failed" ? "FAILED" : "CLOSED");
+      return;
+    }
+    if (status === "disconnected" && this.p2pDirectActive) {
+      this.ready = false;
+      this.p2pStatus = "DISCONNECTED";
+      this.status = "DIRECT DISCONNECTED";
+      return;
+    }
+    if (!this.p2pDirectActive && status === "connected") {
+      this.p2pStatus = "NEGOTIATING";
+    }
+  }
+
+  private recordPeerError(error: Error) {
+    this.p2pStatus = error.message.toUpperCase();
+    if (this.p2pDirectActive) {
+      this.ready = false;
+      this.status = "DIRECT CONNECTION ERROR";
+    }
+  }
+
+  private closePeerConnection(status: string) {
+    const peer = this.peer;
+    this.peer = undefined;
+    this.p2pHostRoom = undefined;
+    this.p2pDirectActive = false;
+    this.p2pOfferStarted = false;
+    this.p2pStatus = status;
+    peer?.close();
+  }
+
+  private shouldIgnoreServerAuthorityMessage(message: ServerMessage) {
+    return (
+      this.p2pDirectActive &&
+      (message.type === "roomReady" || message.type === "events" || message.type === "snapshot" || message.type === "paddleSample")
+    );
+  }
+
+  private isP2PError(code: string) {
+    return code === "p2p_unavailable" || code === "peer_unavailable" || code === "bad_signal";
+  }
+
+  private transportRoute() {
+    if (this.p2pDirectActive) {
+      return this.assignedPlayer === 0 ? "p2p-host" : "p2p-guest";
+    }
+    return this.options.p2pDirect ? "server-signaling" : "server-routed";
   }
 
   private initializeFromAuthoritativeModel(model: GameModel, tick: number) {
@@ -621,7 +829,7 @@ export class OnlineGameClient {
   }
 
   private rememberLocalInput(tick: number, input: PlayerInput) {
-    this.localInputHistory.set(tick, cloneInput(input));
+    this.localInputHistory.set(tick, clonePlayerInput(input));
   }
 
   private trimHistory() {
@@ -872,6 +1080,12 @@ export function shouldUseOnlineBot(location: Location) {
   const params = new URLSearchParams(location.search);
   const value = params.get("bot");
   return params.has("bot") && value !== "0" && value !== "false";
+}
+
+export function shouldUseP2PDirectMode(location: Location) {
+  const params = new URLSearchParams(location.search);
+  const value = params.get("p2p");
+  return params.has("p2p") && value !== "0" && value !== "false";
 }
 
 export function getRoomCodeFromLocation(location: Location) {

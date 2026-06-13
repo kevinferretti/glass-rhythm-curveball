@@ -16,6 +16,8 @@
     "src/config.ts",
     "src/game/**/*.ts",
     "src/multiplayer/protocol.ts",
+    "src/multiplayer/inputSanitization.ts",
+    "src/multiplayer/serialization.ts",
     "src/multiplayer/interpolation.ts"
   ]
 }

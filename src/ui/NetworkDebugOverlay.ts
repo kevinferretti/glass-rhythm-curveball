@@ -8,6 +8,8 @@ type DebugRow = {
 const rows: DebugRow[] = [
   { key: "status", label: "STATUS" },
   { key: "room", label: "ROOM" },
+  { key: "route", label: "ROUTE" },
+  { key: "p2p", label: "P2P" },
   { key: "rtt", label: "RTT" },
   { key: "rttJitter", label: "RTT JITTER" },
   { key: "paddleJitter", label: "PADDLE JITTER" },
@@ -62,6 +64,8 @@ export class NetworkDebugOverlay {
 
     this.set("status", snapshot.ready ? "READY" : snapshot.status || (snapshot.connected ? "CONNECTED" : "DISCONNECTED"));
     this.set("room", snapshot.roomCode || "-");
+    this.set("route", snapshot.transportRoute);
+    this.set("p2p", snapshot.p2pStatus);
     this.set("rtt", `${snapshot.rttMs} ms`);
     this.set("rttJitter", `${snapshot.rttJitterMs} ms`);
     this.set("paddleJitter", `${snapshot.paddleJitterMs} ms`);

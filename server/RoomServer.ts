@@ -2,9 +2,15 @@ import { createServer, type Server as HttpServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 
-import { arena, multiplayer } from "../src/config";
+import { multiplayer } from "../src/config";
 import { GameSimulation } from "../src/game/GameSimulation";
-import { cloneGameModel, type GameModel, type PaddleState, type PlayerIndex, type PlayerInput } from "../src/game/state";
+import { type PlayerIndex, type PlayerInput } from "../src/game/state";
+import {
+  consumeQueuedPlayerInput,
+  createQueuedPlayerInput,
+  queuePlayerInput,
+  type QueuedPlayerInput,
+} from "../src/multiplayer/inputSanitization";
 import {
   makeEnvelope,
   networkTickRate,
@@ -13,23 +19,16 @@ import {
   snapshotRate,
   type ClientEnvelope,
   type ClientMessage,
-  type NetworkPaddleSample,
   type P2PSignal,
   type RoomPlayer,
   type ServerMessage,
   type TransportChannel,
 } from "../src/multiplayer/protocol";
+import { serializeModel, serializePaddle } from "../src/multiplayer/serialization";
 
 type ServerOptions = {
   host?: string;
   port?: number;
-};
-
-type QueuedInput = {
-  targetX: number;
-  targetY: number;
-  pointerActive: boolean;
-  actionQueued: boolean;
 };
 
 type ClientConnection = {
@@ -55,7 +54,7 @@ type Room = {
   simulation: GameSimulation;
   tick: number;
   players: [PlayerSlot, PlayerSlot];
-  inputs: [QueuedInput, QueuedInput];
+  inputs: [QueuedPlayerInput, QueuedPlayerInput];
   interval?: NodeJS.Timeout;
 };
 
@@ -67,40 +66,12 @@ const maxSessionDescriptionLength = 64 * 1024;
 const maxIceCandidateLength = 4096;
 const maxSignalFieldLength = 256;
 
-function emptyQueuedInput(): QueuedInput {
-  return {
-    targetX: 0,
-    targetY: 0,
-    pointerActive: false,
-    actionQueued: false,
-  };
-}
-
 function roomPlayers(room: Room): RoomPlayer[] {
   return room.players.map((slot, index) => ({
     index: index as PlayerIndex,
     connected: Boolean(slot.connection || slot.bot),
     kind: slot.bot ? "bot" : "human",
   }));
-}
-
-function sanitizeNumber(value: unknown, fallback: number) {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function clampNumber(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), max);
-}
-
-function sanitizeInput(input: PlayerInput | undefined, previous: QueuedInput, paddle: PaddleState): QueuedInput {
-  const limitX = arena.width / 2 - paddle.size / 2 - 0.08;
-  const limitY = arena.height / 2 - paddle.size / 2 - 0.08;
-  return {
-    targetX: clampNumber(sanitizeNumber(input?.targetX, previous.targetX), -limitX, limitX),
-    targetY: clampNumber(sanitizeNumber(input?.targetY, previous.targetY), -limitY, limitY),
-    pointerActive: Boolean(input?.pointerActive),
-    actionQueued: previous.actionQueued || Boolean(input?.actionPressed),
-  };
 }
 
 function sanitizeString(value: unknown, maxLength: number) {
@@ -171,19 +142,6 @@ function clearSlotCleanup(slot: PlayerSlot) {
 
 function slotIsClaimed(slot: PlayerSlot) {
   return Boolean(slot.connection || slot.reconnectToken || slot.bot);
-}
-
-function serializeModel(model: GameModel) {
-  return cloneGameModel(model);
-}
-
-function serializePaddle(index: PlayerIndex, paddle: PaddleState): NetworkPaddleSample {
-  return {
-    index,
-    pos: { x: paddle.pos.x, y: paddle.pos.y },
-    vel: { x: paddle.vel.x, y: paddle.vel.y },
-    target: { x: paddle.target.x, y: paddle.target.y },
-  };
 }
 
 export class CurveballRoomServer {
@@ -373,7 +331,7 @@ export class CurveballRoomServer {
       simulation: new GameSimulation(),
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, {}],
-      inputs: [emptyQueuedInput(), emptyQueuedInput()],
+      inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
     };
     this.rooms.set(room.code, room);
 
@@ -413,7 +371,7 @@ export class CurveballRoomServer {
       simulation: new GameSimulation(),
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, { bot: true }],
-      inputs: [emptyQueuedInput(), emptyQueuedInput()],
+      inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
     };
     this.rooms.set(room.code, room);
 
@@ -559,7 +517,7 @@ export class CurveballRoomServer {
     if (!client.room || client.playerIndex === undefined) return;
     const current = client.room.inputs[client.playerIndex];
     const paddle = client.playerIndex === 0 ? client.room.simulation.player : client.room.simulation.bot;
-    client.room.inputs[client.playerIndex] = sanitizeInput(input, current, paddle);
+    client.room.inputs[client.playerIndex] = queuePlayerInput(input, current, paddle);
   }
 
   private startRoom(room: Room) {
@@ -590,16 +548,7 @@ export class CurveballRoomServer {
         return botInput;
       }
 
-      const tickInput: PlayerInput = {
-        targetX: input.targetX,
-        targetY: input.targetY,
-        pointerActive: input.pointerActive,
-        actionPressed: input.actionQueued,
-        maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
-        maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
-      };
-      input.actionQueued = false;
-      return tickInput;
+      return consumeQueuedPlayerInput(input);
     }) as [PlayerInput, PlayerInput];
 
     const events = room.simulation.updateFixed(fixedDt, inputs, room.tick);

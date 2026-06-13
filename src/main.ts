@@ -7,7 +7,14 @@ import { getGameDom } from "./dom";
 import { GameSimulation } from "./game/GameSimulation";
 import type { SimulationEvent } from "./game/state";
 import { PointerController } from "./input/PointerController";
-import { getMultiplayerUrl, getRoomCodeFromLocation, OnlineGameClient, shouldUseOnlineBot, shouldUseOnlineMode } from "./multiplayer/OnlineGameClient";
+import {
+  getMultiplayerUrl,
+  getRoomCodeFromLocation,
+  OnlineGameClient,
+  shouldUseOnlineBot,
+  shouldUseOnlineMode,
+  shouldUseP2PDirectMode,
+} from "./multiplayer/OnlineGameClient";
 import { GameScene } from "./rendering/GameScene";
 import { HudPresenter } from "./ui/HudPresenter";
 import { NetworkDebugOverlay, shouldShowNetworkDebugOverlay } from "./ui/NetworkDebugOverlay";
@@ -51,6 +58,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
       url: getMultiplayerUrl(window.location),
       roomCode: getRoomCodeFromLocation(window.location),
       botOpponent: shouldUseOnlineBot(window.location),
+      p2pDirect: shouldUseP2PDirectMode(window.location),
       onRoomCode: (roomCode) => {
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set("online", "1");

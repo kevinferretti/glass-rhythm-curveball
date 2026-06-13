@@ -3,7 +3,18 @@ import {
   peerDataChannelOptions,
   type PeerConnectionStatus,
 } from "../src/multiplayer/PeerConnectionAdapter";
-import { makeEnvelope, type NetworkEnvelope, type P2PSignal, type TransportChannel } from "../src/multiplayer/protocol";
+import { GameSimulation } from "../src/game/GameSimulation";
+import { HostAuthoritativeP2PRoom } from "../src/multiplayer/HostAuthoritativeP2PRoom";
+import {
+  makeEnvelope,
+  networkTickRate,
+  paddleSampleRate,
+  snapshotRate,
+  type NetworkEnvelope,
+  type P2PSignal,
+  type ServerMessage,
+  type TransportChannel,
+} from "../src/multiplayer/protocol";
 
 type Listener = (event?: unknown) => void;
 
@@ -264,8 +275,74 @@ async function verifySignaling() {
   assert(offerer.isRemoteReady && remoteReadiness[0] === true, "Adapter did not record remote peer readiness.");
 }
 
+function verifyHostAuthoritativeRoom() {
+  const simulation = new GameSimulation();
+  simulation.resetBall();
+  const sent: Array<{ channel: TransportChannel; message: ServerMessage }> = [];
+  const room = new HostAuthoritativeP2PRoom({
+    simulation,
+    roomCode: "P2P01",
+    players: [
+      { index: 0, connected: true, kind: "human" },
+      { index: 1, connected: true, kind: "human" },
+    ],
+    startTick: 0,
+    send: (channel, message) => sent.push({ channel, message }),
+    now: () => 10_000 + room.currentTick,
+  });
+
+  room.announceReady();
+  const ready = sent.find((entry) => entry.message.type === "roomReady");
+  assert(ready?.channel === "reliable", "P2P host did not announce direct room readiness reliably.");
+
+  room.receiveMessage({
+    type: "input",
+    tick: 0,
+    input: {
+      targetX: -1.2,
+      targetY: 0.5,
+      pointerActive: true,
+      actionPressed: false,
+    },
+  });
+
+  const fixedDt = 1 / networkTickRate;
+  const snapshotInterval = Math.max(1, Math.round(networkTickRate / snapshotRate));
+  for (let tick = 0; tick < snapshotInterval; tick += 1) {
+    room.updateFixed(fixedDt, {
+      targetX: 1.4,
+      targetY: -0.6,
+      pointerActive: true,
+      actionPressed: tick === 0,
+    });
+  }
+
+  const serveEvents = sent.find((entry) => entry.message.type === "events" && entry.message.events.some((event) => event.type === "serve"));
+  assert(serveEvents?.channel === "reliable", "P2P host did not send serve events reliably.");
+  if (serveEvents.message.type !== "events" || serveEvents.message.model.state.serving || Math.abs(serveEvents.message.model.ball.vel.z) <= 0) {
+    throw new Error(`P2P host event did not carry the post-serve authoritative model: ${JSON.stringify(serveEvents?.message)}`);
+  }
+
+  const paddleSampleInterval = Math.max(1, Math.round(networkTickRate / paddleSampleRate));
+  const paddleSample = sent.find((entry) => entry.message.type === "paddleSample");
+  assert(paddleSample?.channel === "unreliableSequenced", "P2P host did not send paddle samples over the unreliable channel.");
+  if (paddleSample.message.type !== "paddleSample" || paddleSample.message.tick % paddleSampleInterval !== 0) {
+    throw new Error(`P2P host paddle sample did not align to cadence: ${JSON.stringify(paddleSample?.message)}`);
+  }
+
+  const snapshot = sent.find((entry) => entry.message.type === "snapshot");
+  assert(snapshot?.channel === "unreliableSequenced", "P2P host did not send snapshots over the unreliable channel.");
+  if (snapshot.message.type !== "snapshot" || snapshot.message.tick % snapshotInterval !== 0) {
+    throw new Error(`P2P host snapshot did not align to cadence: ${JSON.stringify(snapshot?.message)}`);
+  }
+  if (snapshot.message.type === "snapshot" && Math.abs(snapshot.message.model.bot.target.x + 1.2) > 0.001) {
+    throw new Error(`P2P host did not apply the peer input target: ${JSON.stringify(snapshot.message.model.bot.target)}`);
+  }
+}
+
 await verifyOffererChannels();
 await verifyAnswererChannels();
 await verifySignaling();
+verifyHostAuthoritativeRoom();
 
-console.log("P2P PeerConnection adapter created, signaled, opened channels, routed data, and dropped stale unreliable packets.");
+console.log("P2P adapter and host-authoritative direct room signaled, opened channels, routed data, and emitted authoritative state.");
