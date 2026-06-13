@@ -46,6 +46,12 @@ export class PointerController {
     this.goalPlane.constant = -wallZ;
   }
 
+  cancelActiveGesture() {
+    this.activeState = false;
+    this.actionQueued = false;
+    this.activeTouchPointerId = undefined;
+  }
+
   start() {
     this.targetWindow.addEventListener("pointermove", this.handlePointerMove);
     this.targetWindow.addEventListener("pointerdown", this.handlePointerDown);
@@ -89,8 +95,7 @@ export class PointerController {
   private readonly handlePointerCancel = (event: PointerEvent) => {
     if (event.pointerType !== "touch") return;
     if (this.activeTouchPointerId !== undefined && event.pointerId !== this.activeTouchPointerId) return;
-    this.activeTouchPointerId = undefined;
-    this.activeState = false;
+    this.cancelActiveGesture();
   };
 
   private pointerToGoalWall(clientX: number, clientY: number) {

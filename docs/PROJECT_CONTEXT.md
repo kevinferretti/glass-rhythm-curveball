@@ -25,10 +25,13 @@ Durable project knowledge for future contributors and agents.
   * Rally count adds audio layers, while ball depth/spin/pace drive the bed filter so the "Rhythm" identity is gameplay-reactive rather than a static loop.
 * The current glass/impact presentation pass is render-owned:
   * `GameScene` generates a procedural equirectangular environment/background texture and assigns it to `scene.environment` for glass materials.
-  * Atmospheric cyan/amber panes, environment intensity on glass walls/paddles/ball, pooled ribbon trail geometry, visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, impact-position wall rings, and mobile vibration hooks are presentation-only effects driven by simulation state/events.
+  * Atmospheric cyan/amber panes, environment intensity on glass walls/paddles/ball, pooled trail/wave/ribbon geometry, visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, impact-position wall rings, and mobile vibration hooks are presentation-only effects driven by simulation state/events.
+  * `cameraRig` contains durable framing ratios only. `GameScene` derives and owns runtime `cameraHomeZ`, so camera punch and local-player mirroring do not mutate config.
+  * Render quality caps mobile-like DPR at 1.5, caps desktop at 2, and adaptively steps renderer/composer pixel ratio down after sustained slow frames and back up after sustained recovery. `GameScene.getDebugState()` exposes the current pixel ratio and cap for render verification.
   * `#game` sets `touch-action: none` so browser gestures do not consume paddle drags on touch devices.
 * The browser fixed-step loop catches up to real elapsed time with a bounded budget instead of clamping all slow frames to 0.05s.
   * `src/main.ts` caps a single catch-up frame at 1.5s and processes at most 180 fixed steps before retaining only a small residual, which keeps low frame rates from turning into permanent slow motion while still avoiding an unbounded spiral.
+  * When the document is hidden, the loop clears accumulated time, suppresses fixed-step catch-up, cancels active pointer gestures, and resets the previous frame timestamp on resume. This prevents tab-out from replaying stale inputs or simulating a large burst when the tab becomes visible again.
   * The debug snapshot exposes timing overload counts, dropped time, last frame/simulated durations, fixed steps, and cumulative ball path travel.
   * `npm run verify:render` uses cumulative ball path travel rather than net z displacement, so bounces do not mask real movement and tiny slow-motion drift no longer passes.
 * Paddle control is a shared gameplay rule, not a browser-only presentation detail.
@@ -39,6 +42,7 @@ Durable project knowledge for future contributors and agents.
 * Default gameplay pace is owned by `physics.baseSpeed` in `src/config.ts`, and `createBallState()` copies it into the serializable ball model.
 * Local practice automatically lets the bot serve after `gameplay.autoBotServeDelaySeconds` when the bot is the serving side. This is a local practice presentation/control behavior; authoritative online bot rooms already queue server-side bot serve input inside the room tick loop.
 * The bot remains deterministic and tick-based through `GameSimulation.createBotInput(tick, player)`, which keeps practice mode available while matching the future server-authoritative input shape. The optional player argument lets headless probes run mirrored bot-vs-bot matches.
+  * Bot wall-intersection prediction is cached by shot id and invalidated on reset, serve, paddle hit, or authoritative snapshot replacement, avoiding a 320-step trajectory replay every fixed tick during the same incoming shot.
 * `npm run verify:simulation` compiles only the shared game modules into a temporary Node/CommonJS output under `artifacts/sim-check` and runs a deterministic replay comparison across two simulations.
 * `npm run verify:physics` runs focused helper and shared-behavior assertions for wall bounds, corner response, serve/rally launch spin, and deterministic bot prediction without adding a separate test framework.
 * `npm run verify:balance` runs a headless competitive-core check: bot-vs-bot rally distribution plus a 30 second perfect-tracking probe. The default is 120 matches for local speed; set `BALANCE_MATCHES=1000` for the deeper audit run.

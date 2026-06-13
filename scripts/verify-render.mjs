@@ -253,6 +253,12 @@ async function verifyViewport(name, viewport) {
   if (after.serving || ballTravel < minExpectedBallTravel) {
     throw new Error(`${name} interaction verification failed: ${JSON.stringify({ before, after, dz, ballTravel, minExpectedBallTravel })}`);
   }
+  if (after.view.pixelRatio > after.view.pixelRatioCap + 0.01) {
+    throw new Error(`${name} adaptive quality exceeded its pixel ratio cap: ${JSON.stringify(after.view)}`);
+  }
+  if (viewport.width < 700 && after.view.pixelRatioCap > 1.51) {
+    throw new Error(`${name} mobile pixel ratio cap should stay near 1.5: ${JSON.stringify(after.view)}`);
+  }
   assertProjectedFraming(name, after, viewport);
 
   await page.mouse.move(viewport.width * 0.5, 4);

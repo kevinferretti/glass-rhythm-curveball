@@ -4,7 +4,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
-import { arena, cameraRig, paddles, physics } from "../config";
+import { arena, cameraRig, paddles, physics, renderQuality } from "../config";
 import type { BallState, GameState, PaddleState, PlayerIndex, SimulationEvent, SimulationPulseColor } from "../game/state";
 import { lengthVec2, lengthVec3, type Vec3 } from "../game/vector";
 import type { Pulse, ScreenBounds } from "../types";
@@ -28,6 +28,13 @@ type PaddleVisual = {
 };
 
 const maxTrailPoints = 38;
+const trailPositionComponents = maxTrailPoints * 3;
+
+type TrailPoint = {
+  x: number;
+  y: number;
+  z: number;
+};
 
 function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number) {
   return new THREE.LineBasicMaterial({
@@ -37,10 +44,6 @@ function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number) {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-}
-
-function toThreeVector3(value: Vec3) {
-  return new THREE.Vector3(value.x, value.y, value.z);
 }
 
 function makeRibbonIndices(pointCount: number) {
@@ -53,6 +56,19 @@ function makeRibbonIndices(pointCount: number) {
     indices.push(leftA, rightA, leftB, rightA, rightB, leftB);
   }
   return indices;
+}
+
+function makeDynamicLineGeometry(positions: Float32Array) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setDrawRange(0, 0);
+  return geometry;
+}
+
+function setTrailPoint(point: TrailPoint, source: Vec3) {
+  point.x = source.x;
+  point.y = source.y;
+  point.z = source.z;
 }
 
 function makeEnvironmentTexture() {
@@ -147,18 +163,26 @@ export class GameScene {
   private readonly playerPaddle: PaddleVisual;
   private readonly botPaddle: PaddleVisual;
   private readonly ballMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshPhysicalMaterial>;
-  private readonly trailPoints: THREE.Vector3[] = [];
+  private readonly trailPoints: TrailPoint[] = Array.from({ length: maxTrailPoints }, () => ({ x: 0, y: 0, z: 0 }));
+  private trailPointCount = 0;
   private readonly trailGeometry: THREE.BufferGeometry;
   private readonly trailMaterial: THREE.LineBasicMaterial;
+  private readonly trailPositions = new Float32Array(trailPositionComponents);
   private readonly trailRibbonGeometry: THREE.BufferGeometry;
   private readonly trailRibbonMaterial: THREE.MeshBasicMaterial;
   private readonly trailRibbonPositions = new Float32Array(maxTrailPoints * 2 * 3);
   private readonly waveGeometry: THREE.BufferGeometry;
   private readonly waveMaterial: THREE.LineBasicMaterial;
+  private readonly wavePositions = new Float32Array(trailPositionComponents);
   private readonly depthFrameMaterial: THREE.LineBasicMaterial;
   private readonly depthFrame: THREE.LineSegments;
   private readonly depthColor = new THREE.Color();
   private readonly impactHoldPosition = new THREE.Vector3();
+  private cameraHomeZ = 0;
+  private pixelRatioCap = 1;
+  private currentPixelRatio = 1;
+  private slowFrameCount = 0;
+  private fastFrameCount = 0;
   private impactHoldTimer = 0;
   private impactHoldDuration = 0.034;
   private cameraPunch = 0;
@@ -175,8 +199,8 @@ export class GameScene {
 
     this.camera = new THREE.PerspectiveCamera(57, window.innerWidth / window.innerHeight, 0.1, 80);
     this.camera.lookAt(0, 0, 0);
-    cameraRig.z = this.getFramedCameraZ();
-    this.camera.position.set(0, 0, cameraRig.z);
+    this.cameraHomeZ = this.getFramedCameraZ();
+    this.camera.position.set(0, 0, this.cameraHomeZ);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -184,7 +208,9 @@ export class GameScene {
       powerPreference: "high-performance",
       preserveDrawingBuffer: new URLSearchParams(window.location.search).has("verify"),
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.pixelRatioCap = this.getPixelRatioCap(window.innerWidth, window.innerHeight);
+    this.currentPixelRatio = this.pixelRatioCap;
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -230,10 +256,16 @@ export class GameScene {
     this.scene.add(this.ballMesh);
 
     const initialBallPoint = new THREE.Vector3(0, 0, -arena.wallZ + paddles.wallInset + physics.serveBallOffset);
-    const initialTrailPoints = Array.from({ length: maxTrailPoints }, () => initialBallPoint.clone());
-    this.trailGeometry = new THREE.BufferGeometry().setFromPoints(initialTrailPoints);
+    for (let i = 0; i < maxTrailPoints; i += 1) {
+      this.trailPoints[i].x = initialBallPoint.x;
+      this.trailPoints[i].y = initialBallPoint.y;
+      this.trailPoints[i].z = initialBallPoint.z;
+    }
+    this.trailGeometry = makeDynamicLineGeometry(this.trailPositions);
     this.trailMaterial = makeLineMaterial("#6bf2ff", 0.75);
-    this.scene.add(new THREE.Line(this.trailGeometry, this.trailMaterial));
+    const trailLine = new THREE.Line(this.trailGeometry, this.trailMaterial);
+    trailLine.frustumCulled = false;
+    this.scene.add(trailLine);
 
     this.trailRibbonGeometry = new THREE.BufferGeometry();
     this.trailRibbonGeometry.setAttribute("position", new THREE.BufferAttribute(this.trailRibbonPositions, 3));
@@ -247,11 +279,15 @@ export class GameScene {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.scene.add(new THREE.Mesh(this.trailRibbonGeometry, this.trailRibbonMaterial));
+    const trailRibbon = new THREE.Mesh(this.trailRibbonGeometry, this.trailRibbonMaterial);
+    trailRibbon.frustumCulled = false;
+    this.scene.add(trailRibbon);
 
-    this.waveGeometry = new THREE.BufferGeometry().setFromPoints(initialTrailPoints);
+    this.waveGeometry = makeDynamicLineGeometry(this.wavePositions);
     this.waveMaterial = makeLineMaterial("#ffcf7a", 0.48);
-    this.scene.add(new THREE.Line(this.waveGeometry, this.waveMaterial));
+    const waveLine = new THREE.Line(this.waveGeometry, this.waveMaterial);
+    waveLine.frustumCulled = false;
+    this.scene.add(waveLine);
 
     this.depthFrameMaterial = makeLineMaterial("#eaffff", 0.48);
     const depthFrameInset = 0.08;
@@ -274,7 +310,9 @@ export class GameScene {
   resize(width: number, height: number) {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    cameraRig.z = this.getFramedCameraZ();
+    this.cameraHomeZ = this.getFramedCameraZ();
+    this.pixelRatioCap = this.getPixelRatioCap(width, height);
+    this.setPixelRatio(Math.min(this.currentPixelRatio, this.pixelRatioCap));
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);
     this.bloomPass.setSize(width, height);
@@ -282,8 +320,8 @@ export class GameScene {
 
   setLocalPlayer(player: PlayerIndex) {
     this.localPlayer = player;
-    cameraRig.z = this.getFramedCameraZ();
-    this.camera.position.z = cameraRig.z;
+    this.cameraHomeZ = this.getFramedCameraZ();
+    this.camera.position.z = this.cameraHomeZ;
     this.camera.lookAt(0, 0, player === 0 ? 1.6 : -1.6);
   }
 
@@ -291,6 +329,9 @@ export class GameScene {
     return {
       localPlayer: this.localPlayer,
       cameraZ: this.camera.position.z,
+      cameraHomeZ: this.cameraHomeZ,
+      pixelRatio: this.currentPixelRatio,
+      pixelRatioCap: this.pixelRatioCap,
     };
   }
 
@@ -299,7 +340,10 @@ export class GameScene {
   }
 
   clearTrail() {
-    this.trailPoints.length = 0;
+    this.trailPointCount = 0;
+    this.trailGeometry.setDrawRange(0, 0);
+    this.waveGeometry.setDrawRange(0, 0);
+    this.trailRibbonGeometry.setDrawRange(0, 0);
   }
 
   applySimulationEvents(events: readonly SimulationEvent[]) {
@@ -427,11 +471,12 @@ export class GameScene {
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, localPaddle.pos.x * 0.055, 1 - Math.exp(-2.5 * dt));
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, localPaddle.pos.y * 0.055, 1 - Math.exp(-2.5 * dt));
     const side = this.localPlayer === 0 ? -1 : 1;
-    this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, cameraRig.z - side * this.cameraPunch, 1 - Math.exp(-2.5 * dt));
+    this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, this.cameraHomeZ - side * this.cameraPunch, 1 - Math.exp(-2.5 * dt));
     this.camera.lookAt(localPaddle.pos.x * 0.05, localPaddle.pos.y * 0.05, this.localPlayer === 0 ? 1.6 : -1.6);
 
     this.updateTrail(displayedBall, now);
     this.updatePulses(dt);
+    this.updateAdaptiveQuality(dt);
   }
 
   nearGoalScreenBounds(player: PaddleState) {
@@ -461,6 +506,42 @@ export class GameScene {
     const distanceForWidth = arena.width / (2 * halfFovTan * this.camera.aspect * cameraRig.targetWidthFill);
     const side = this.localPlayer === 0 ? -1 : 1;
     return side * (arena.wallZ + Math.max(distanceForHeight, distanceForWidth));
+  }
+
+  private getPixelRatioCap(width: number, height: number) {
+    const devicePixelRatio = window.devicePixelRatio || 1;
+    const mobileLikeViewport = Math.min(width, height) <= 700 || navigator.maxTouchPoints > 0;
+    const maxPixelRatio = mobileLikeViewport ? renderQuality.mobileMaxPixelRatio : renderQuality.desktopMaxPixelRatio;
+    return THREE.MathUtils.clamp(Math.min(devicePixelRatio, maxPixelRatio), renderQuality.minPixelRatio, maxPixelRatio);
+  }
+
+  private setPixelRatio(pixelRatio: number) {
+    const nextPixelRatio = THREE.MathUtils.clamp(pixelRatio, renderQuality.minPixelRatio, this.pixelRatioCap);
+    if (Math.abs(nextPixelRatio - this.currentPixelRatio) < 0.01) return;
+    this.currentPixelRatio = nextPixelRatio;
+    this.renderer.setPixelRatio(nextPixelRatio);
+    this.composer.setPixelRatio(nextPixelRatio);
+  }
+
+  private updateAdaptiveQuality(dt: number) {
+    if (dt > renderQuality.slowFrameSeconds && this.currentPixelRatio > renderQuality.minPixelRatio) {
+      this.slowFrameCount += 1;
+      this.fastFrameCount = 0;
+    } else if (dt < renderQuality.recoverFrameSeconds && this.currentPixelRatio < this.pixelRatioCap) {
+      this.fastFrameCount += 1;
+      this.slowFrameCount = 0;
+    } else {
+      this.slowFrameCount = 0;
+      this.fastFrameCount = 0;
+    }
+
+    if (this.slowFrameCount >= renderQuality.slowFrameCountForStepDown) {
+      this.slowFrameCount = 0;
+      this.setPixelRatio(this.currentPixelRatio - renderQuality.pixelRatioStep);
+    } else if (this.fastFrameCount >= renderQuality.fastFrameCountForStepUp) {
+      this.fastFrameCount = 0;
+      this.setPixelRatio(this.currentPixelRatio + renderQuality.pixelRatioStep);
+    }
   }
 
   private makeRectFrame(z: number, color: THREE.ColorRepresentation, opacity = 0.38) {
@@ -667,35 +748,57 @@ export class GameScene {
   }
 
   private updateTrail(ball: BallState, now: number) {
-    this.trailPoints.unshift(toThreeVector3(ball.pos));
-    if (this.trailPoints.length > maxTrailPoints) {
-      this.trailPoints.pop();
+    for (let i = Math.min(this.trailPointCount, maxTrailPoints - 1); i > 0; i -= 1) {
+      this.trailPoints[i].x = this.trailPoints[i - 1].x;
+      this.trailPoints[i].y = this.trailPoints[i - 1].y;
+      this.trailPoints[i].z = this.trailPoints[i - 1].z;
     }
-    this.trailGeometry.setFromPoints(this.trailPoints);
+    setTrailPoint(this.trailPoints[0], ball.pos);
+    this.trailPointCount = Math.min(this.trailPointCount + 1, maxTrailPoints);
+    this.updateTrailLine();
     this.updateTrailRibbon(ball);
 
     const spinTrailAmount = THREE.MathUtils.clamp(lengthVec2(ball.spin) / physics.maxSpin, 0, 1);
-    const wavePoints = this.trailPoints.map((point, index) => {
-      const t = index / Math.max(this.trailPoints.length - 1, 1);
-      const normal = new THREE.Vector3(-ball.vel.y, ball.vel.x, 0);
-      if (normal.lengthSq() < 0.001) {
-        normal.set(0, 1, 0);
-      }
-      normal.normalize();
-      return point.clone().addScaledVector(normal, Math.sin(t * Math.PI * 7 + now * 0.013) * (0.035 + spinTrailAmount * 0.12) * (1 - t));
-    });
-    this.waveGeometry.setFromPoints(wavePoints);
+    let normalX = -ball.vel.y;
+    let normalY = ball.vel.x;
+    const normalLength = Math.hypot(normalX, normalY);
+    if (normalLength < 0.001) {
+      normalX = 0;
+      normalY = 1;
+    } else {
+      normalX /= normalLength;
+      normalY /= normalLength;
+    }
+
+    for (let i = 0; i < this.trailPointCount; i += 1) {
+      const point = this.trailPoints[i];
+      const t = i / Math.max(this.trailPointCount - 1, 1);
+      const waveOffset = Math.sin(t * Math.PI * 7 + now * 0.013) * (0.035 + spinTrailAmount * 0.12) * (1 - t);
+      const offset = i * 3;
+      this.wavePositions[offset] = point.x + normalX * waveOffset;
+      this.wavePositions[offset + 1] = point.y + normalY * waveOffset;
+      this.wavePositions[offset + 2] = point.z;
+    }
+
+    this.waveGeometry.setDrawRange(0, this.trailPointCount);
+    const wavePositionAttribute = this.waveGeometry.getAttribute("position");
+    wavePositionAttribute.needsUpdate = true;
   }
 
   private updateTrailRibbon(ball: BallState) {
-    const normal = new THREE.Vector3(-ball.vel.y, ball.vel.x, 0);
-    if (normal.lengthSq() < 0.001) {
-      normal.set(0, 1, 0);
+    let normalX = -ball.vel.y;
+    let normalY = ball.vel.x;
+    const normalLength = Math.hypot(normalX, normalY);
+    if (normalLength < 0.001) {
+      normalX = 0;
+      normalY = 1;
+    } else {
+      normalX /= normalLength;
+      normalY /= normalLength;
     }
-    normal.normalize();
 
     for (let i = 0; i < maxTrailPoints; i += 1) {
-      const point = this.trailPoints[i] ?? this.trailPoints[this.trailPoints.length - 1];
+      const point = i < this.trailPointCount ? this.trailPoints[i] : undefined;
       const t = i / Math.max(maxTrailPoints - 1, 1);
       const width = (0.18 + THREE.MathUtils.clamp(lengthVec2(ball.spin) / physics.maxSpin, 0, 1) * 0.08) * (1 - t) + 0.018;
       const leftOffset = i * 6;
@@ -705,19 +808,32 @@ export class GameScene {
         continue;
       }
 
-      this.trailRibbonPositions[leftOffset] = point.x + normal.x * width;
-      this.trailRibbonPositions[leftOffset + 1] = point.y + normal.y * width;
+      this.trailRibbonPositions[leftOffset] = point.x + normalX * width;
+      this.trailRibbonPositions[leftOffset + 1] = point.y + normalY * width;
       this.trailRibbonPositions[leftOffset + 2] = point.z;
-      this.trailRibbonPositions[rightOffset] = point.x - normal.x * width;
-      this.trailRibbonPositions[rightOffset + 1] = point.y - normal.y * width;
+      this.trailRibbonPositions[rightOffset] = point.x - normalX * width;
+      this.trailRibbonPositions[rightOffset + 1] = point.y - normalY * width;
       this.trailRibbonPositions[rightOffset + 2] = point.z;
     }
 
-    const visibleSegments = Math.max(this.trailPoints.length - 1, 0);
+    const visibleSegments = Math.max(this.trailPointCount - 1, 0);
     this.trailRibbonGeometry.setDrawRange(0, visibleSegments * 6);
     const positionAttribute = this.trailRibbonGeometry.getAttribute("position");
     positionAttribute.needsUpdate = true;
-    this.trailRibbonGeometry.computeBoundingSphere();
+  }
+
+  private updateTrailLine() {
+    for (let i = 0; i < this.trailPointCount; i += 1) {
+      const point = this.trailPoints[i];
+      const offset = i * 3;
+      this.trailPositions[offset] = point.x;
+      this.trailPositions[offset + 1] = point.y;
+      this.trailPositions[offset + 2] = point.z;
+    }
+
+    this.trailGeometry.setDrawRange(0, this.trailPointCount);
+    const positionAttribute = this.trailGeometry.getAttribute("position");
+    positionAttribute.needsUpdate = true;
   }
 
   private registerImpact(x: number, y: number, z: number, strength: number, holdDuration: number) {

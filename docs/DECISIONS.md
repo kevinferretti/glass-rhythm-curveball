@@ -66,5 +66,13 @@ Durable decision log for project design choices.
   Ribbon trails, short visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, and mobile vibration are driven by simulation events or state but do not feed back into gameplay. This preserves deterministic replay behavior while making impacts more readable.
 * Keep fixed-step simulation tied to real elapsed time with a bounded catch-up budget.
   The browser loop no longer clamps every slow frame to 0.05s because that made low frame rates play in slow motion. It now accepts up to 1.5s of elapsed time per frame, processes up to 180 fixed steps, reports dropped overload time in debug state, and preserves a small residual rather than letting the accumulator grow without bound.
+* Treat hidden pages as a pause boundary instead of a catch-up backlog.
+  Browser throttling can produce stale pointer input and large frame deltas after tab restore. The main loop now clears accumulated time while hidden, cancels active pointer gestures, and resets the previous timestamp on resume so hidden-page time is not replayed as gameplay.
 * Verify render motion with cumulative path distance instead of net depth delta.
   Net z movement can be small after a bounce even when the ball traveled at full speed. The render probe now reads cumulative ball travel from the debug snapshot and requires meaningful path distance, which catches slow-motion artifacts without failing legitimate bounce timing.
+* Keep camera framing config immutable and derive runtime camera state in `GameScene`.
+  `cameraRig` now stores only durable fill ratios. The scene owns `cameraHomeZ`, updates it on resize/local-player changes, and applies camera punch relative to that runtime value.
+* Cache bot prediction by shot rather than by fixed tick.
+  The trajectory endpoint is stable for a launched shot, so recomputing the same 320-step prediction at 120 Hz wastes the performance budget. `GameSimulation` increments a shot id on reset/serve/hit and invalidates cache on authoritative snapshot replacement, which keeps prediction deterministic while avoiding repeated trajectory replays.
+* Use adaptive pixel ratio and pooled trail buffers as the first performance floor.
+  The renderer caps mobile-like DPR around 1.5 and adapts renderer/composer pixel ratio under sustained slow frames. Trail, wave, and ribbon visuals reuse fixed buffers with draw ranges so visual richness does not depend on per-frame geometry allocation.

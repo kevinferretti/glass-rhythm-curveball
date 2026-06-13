@@ -79,17 +79,20 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: speed configuration is owned by gameplay config and consumed by render code only as presentation data.
   Acceptance note: default ball pace now lives in `physics.baseSpeed` and `createBallState()` consumes that shared gameplay config.
 
-- [ ] Stop using mutable camera runtime state as config.
+- [x] Stop using mutable camera runtime state as config.
   Problem: `cameraRig.z` doubles as mutable runtime state and configuration.
   Acceptance: runtime camera state and durable config are separated.
+  Acceptance note: `cameraRig` now owns only durable framing ratios; `GameScene` keeps the derived `cameraHomeZ` runtime value and exposes it through debug state.
 
-- [ ] Cache bot trajectory prediction per shot or event.
+- [x] Cache bot trajectory prediction per shot or event.
   Problem: the bot recomputes a 2.7 second trajectory every fixed tick, around 38,400 sim steps per second.
   Acceptance: prediction updates only when shot state changes enough to require it.
+  Acceptance note: `GameSimulation` caches bot wall-intersection prediction by shot id and invalidates on reset, serve, paddle hit, or authoritative snapshot replacement; `npm run verify:physics` asserts repeated bot input on a shot reuses the cache.
 
-- [ ] Pool or reuse trail geometry buffers.
+- [x] Pool or reuse trail geometry buffers.
   Problem: the trail allocates many vectors and new buffer attributes per frame.
   Acceptance: trail rendering avoids per-frame allocation hot paths.
+  Acceptance note: trail line, wave line, and ribbon geometry now reuse fixed `Float32Array` position buffers and draw ranges instead of per-frame `Vector3` arrays, cloned wave points, `setFromPoints`, or bounding-sphere recomputation.
 
 - [x] Spawn wall-hit pulse rings at the impact point.
   Problem: rings currently spawn at the tunnel center axis rather than the wall impact point.
@@ -105,9 +108,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Problem: competitive match structure currently lacks win-by-2.
   Acceptance: match-ending rules are explicit in code and UI.
 
-- [ ] Pause or degrade cleanly on tab-out.
+- [x] Pause or degrade cleanly on tab-out.
   Problem: the game has no pause-on-background behavior.
   Acceptance: visibility changes do not produce unfair catch-up, bogus inputs, or jarring resume behavior.
+  Acceptance note: hidden pages now clear the accumulator, reset active pointer gestures, suppress fixed-step catch-up while hidden, reset timing on resume, and keep the existing audio suspend/resume policy.
 
 ## High-Impact Direction Checklist
 
@@ -139,9 +143,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: each effect supports impact readability and can be tuned or disabled if it hurts performance.
   Acceptance note: the render pass now includes a generated environment/background, pooled ribbon trail geometry, short visual impact hold, ball squash/stretch, camera punch, impact-position wall rings, HUD score slam, and `navigator.vibrate` hooks for mobile feedback.
 
-- [ ] Add adaptive quality for a stable performance floor.
+- [x] Add adaptive quality for a stable performance floor.
   Direction: adaptive resolution scaling, mobile DPR cap around 1.5, cached bot prediction, and pooled trail buffers.
   Acceptance: the game targets 60 fps and avoids slow-motion simulation on midrange phones.
+  Acceptance note: render quality now caps mobile-like DPR at 1.5, steps renderer/composer pixel ratio down after sustained slow frames and back up after sustained recovery, while the performance floor also includes cached bot prediction and pooled trail/wave/ribbon geometry. `npm run verify:render` asserts the pixel-ratio cap from the debug snapshot.
 
 - [ ] Add match presentation and shareability.
   Direction: serve countdown, match-point callout, win screen with stats, daily-seed challenge bot, and a short match-point replay export.
@@ -156,5 +161,6 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 - [x] Fix the competitive core first: paddle physicality, reliable swipe velocity, inducible misses, and balance harness.
 - [x] Add procedural rhythm audio and the glass/impact presentation pass together.
   Acceptance note: the audio and render layers both consume the replayable simulation event stream; this chunk added procedural rhythm audio, generated glass environment lighting, impact-position pulses, ribbon trails, score/haptic feedback, and browser-policy-safe mute/resume.
-- [ ] Build the performance floor and adaptive quality layer.
+- [x] Build the performance floor and adaptive quality layer.
+  Acceptance note: this chunk separated camera runtime state, added shot-scoped bot prediction caching, pooled trail/wave/ribbon buffers, paused hidden-page catch-up, and added adaptive DPR scaling with a mobile cap.
 - [ ] Add match presentation, shareability, and longer-term online rollback.

@@ -33,8 +33,18 @@ import { applyArenaBounds, clampTransverseVelocity, cornerFactor, smoothRamp } f
 
 const botTickSeconds = 1 / 120;
 
+type BotPredictionCache = {
+  shotId: number;
+  player: PlayerIndex;
+  target: ReturnType<typeof vec2>;
+};
+
 export class GameSimulation {
   readonly model: GameModel;
+  private shotId = 0;
+  private botPredictionCache?: BotPredictionCache;
+  private botPredictionCacheHits = 0;
+  private botPredictionCacheMisses = 0;
 
   constructor(model: GameModel = createInitialGameModel()) {
     this.model = model;
@@ -58,6 +68,7 @@ export class GameSimulation {
 
   applyModelSnapshot(snapshot: GameModel) {
     copyGameModelInto(this.model, snapshot);
+    this.invalidateBotPrediction();
   }
 
   restartMatch() {
@@ -93,7 +104,7 @@ export class GameSimulation {
   }
 
   createBotInput(tick: number, player: PlayerIndex = 1): PlayerInput {
-    const predicted = this.predictBallAtPaddleWall(player);
+    const predicted = this.cachedPredictBallAtPaddleWall(player);
     const calmTime = tick * botTickSeconds;
     const phase = player === 0 ? 1.73 : 0;
     const calmTarget = vec2(Math.sin(calmTime * 0.42 + phase) * 0.48, Math.cos(calmTime * 0.37 + phase) * 0.48);
@@ -126,6 +137,16 @@ export class GameSimulation {
     return server.z + this.state.server * physics.serveBallOffset;
   }
 
+  getBotPredictionDebugState() {
+    return {
+      shotId: this.shotId,
+      cachedShotId: this.botPredictionCache?.shotId,
+      cachedPlayer: this.botPredictionCache?.player,
+      cacheHits: this.botPredictionCacheHits,
+      cacheMisses: this.botPredictionCacheMisses,
+    };
+  }
+
   getPaddleLimit(paddle = this.player): [number, number] {
     return [arena.width / 2 - paddle.size / 2 - 0.08, arena.height / 2 - paddle.size / 2 - 0.08];
   }
@@ -153,6 +174,7 @@ export class GameSimulation {
   }
 
   private resetBallInto(events: SimulationEvent[]) {
+    this.advanceShot();
     this.state.rally = 0;
     this.state.serving = true;
     this.positionBallForServe();
@@ -169,6 +191,7 @@ export class GameSimulation {
     const server = this.getServingPaddle();
     this.positionBallForServe();
     this.launchBall(dir, vec2(0, 0), server.recentSwipe, this.ball.baseSpeed + 0.15);
+    this.advanceShot();
     events.push(
       {
         type: "serve",
@@ -269,6 +292,7 @@ export class GameSimulation {
 
     const offset = vec2(dx / half, dy / half);
     this.launchBall(outgoingDirection, offset, paddle.recentSwipe, lengthVec3(this.ball.vel) + 0.34 + this.state.rally * 0.055);
+    this.advanceShot();
     this.state.rally += 1;
     events.push({ type: "paddleHit", player, direction: outgoingDirection, ball: cloneBallSnapshot(this.ball) });
   }
@@ -369,13 +393,34 @@ export class GameSimulation {
     }
   }
 
-  private predictBallAtPaddleWall(player: PlayerIndex) {
-    const targetPaddle = player === 0 ? this.player : this.bot;
+  private advanceShot() {
+    this.shotId += 1;
+    this.invalidateBotPrediction();
+  }
+
+  private invalidateBotPrediction() {
+    this.botPredictionCache = undefined;
+  }
+
+  private cachedPredictBallAtPaddleWall(player: PlayerIndex) {
     const incoming = player === 0 ? this.ball.vel.z < -0.01 : this.ball.vel.z > 0.01;
     if (!incoming) {
       return vec2(0, 0);
     }
 
+    if (this.botPredictionCache?.shotId === this.shotId && this.botPredictionCache.player === player) {
+      this.botPredictionCacheHits += 1;
+      return this.botPredictionCache.target;
+    }
+
+    this.botPredictionCacheMisses += 1;
+    const target = this.predictBallAtPaddleWall(player);
+    this.botPredictionCache = { shotId: this.shotId, player, target };
+    return target;
+  }
+
+  private predictBallAtPaddleWall(player: PlayerIndex) {
+    const targetPaddle = player === 0 ? this.player : this.bot;
     const pos = cloneVec3(this.ball.pos);
     const vel = cloneVec3(this.ball.vel);
     const spin = cloneVec2(this.ball.spin);

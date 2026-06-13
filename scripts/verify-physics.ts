@@ -98,6 +98,13 @@ function verifyPredictionIsDeterministicAndBounded() {
   assert(approxEqual(firstInput.targetY, secondInput.targetY), `bot prediction y was nondeterministic: ${JSON.stringify({ firstInput, secondInput })}`);
   assert(Math.abs(firstInput.targetX) <= limitX && Math.abs(firstInput.targetY) <= limitY, `bot target escaped paddle bounds: ${JSON.stringify(firstInput)}`);
   assert(lengthVec2({ x: firstInput.targetX, y: firstInput.targetY }) > 0.01, "bot prediction should react to an incoming off-center ball.");
+
+  const beforeRepeat = first.getBotPredictionDebugState();
+  const repeatedInput = first.createBotInput(65, 1);
+  const afterRepeat = first.getBotPredictionDebugState();
+  assert(approxEqual(firstInput.targetX, repeatedInput.targetX), `cached bot prediction changed x: ${JSON.stringify({ firstInput, repeatedInput })}`);
+  assert(approxEqual(firstInput.targetY, repeatedInput.targetY), `cached bot prediction changed y: ${JSON.stringify({ firstInput, repeatedInput })}`);
+  assert(afterRepeat.cacheHits === beforeRepeat.cacheHits + 1, `bot prediction did not reuse the shot cache: ${JSON.stringify({ beforeRepeat, afterRepeat })}`);
 }
 
 verifyRampHelpers();

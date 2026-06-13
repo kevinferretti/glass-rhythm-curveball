@@ -11,7 +11,6 @@ export const arena = {
 };
 
 export const cameraRig = {
-  z: -19.6,
   targetHeightFill: 0.9,
   targetWidthFill: 0.92,
 };
@@ -52,6 +51,17 @@ export const physics = {
 
 export const gameplay = {
   autoBotServeDelaySeconds: 0.72,
+};
+
+export const renderQuality = {
+  desktopMaxPixelRatio: 2,
+  mobileMaxPixelRatio: 1.5,
+  minPixelRatio: 0.8,
+  slowFrameSeconds: 1 / 48,
+  recoverFrameSeconds: 1 / 58,
+  slowFrameCountForStepDown: 24,
+  fastFrameCountForStepUp: 180,
+  pixelRatioStep: 0.15,
 };
 
 export const multiplayer = {

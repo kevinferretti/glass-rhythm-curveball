@@ -45,14 +45,6 @@ function resumeAudioFromGesture() {
 if (!verifyMode) {
   window.addEventListener("pointerdown", resumeAudioFromGesture, { passive: true });
 }
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    audio.suspendForHiddenPage();
-  } else {
-    audio.resumeAfterHiddenPage();
-  }
-});
-
 const onlineClient = shouldUseOnlineMode(window.location)
   ? new OnlineGameClient(simulation, {
       url: getMultiplayerUrl(window.location),
@@ -120,6 +112,21 @@ const timingDebug = {
 };
 const lastTravelBall = { x: simulation.ball.pos.x, y: simulation.ball.pos.y, z: simulation.ball.pos.z };
 let localBotServeDueTick: number | undefined;
+let hiddenPagePaused = document.hidden;
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    hiddenPagePaused = true;
+    accumulator = 0;
+    pointer.cancelActiveGesture();
+    audio.suspendForHiddenPage();
+  } else {
+    previous = performance.now();
+    accumulator = 0;
+    hiddenPagePaused = false;
+    audio.resumeAfterHiddenPage();
+  }
+});
 
 function recordBallTravel(reset: boolean, events: readonly SimulationEvent[]) {
   if (reset || events.some((event) => event.type === "ballReset")) {
@@ -139,6 +146,21 @@ function recordBallTravel(reset: boolean, events: readonly SimulationEvent[]) {
 }
 
 function frame(now: number) {
+  if (document.hidden) {
+    previous = now;
+    timingDebug.lastFrameDt = 0;
+    timingDebug.lastSimulatedDt = 0;
+    timingDebug.lastFixedSteps = 0;
+    requestAnimationFrame(frame);
+    return;
+  }
+
+  if (hiddenPagePaused) {
+    previous = now;
+    accumulator = 0;
+    hiddenPagePaused = false;
+  }
+
   const rawFrameDt = Math.max((now - previous) / 1000, 0);
   const frameDt = Math.min(rawFrameDt, maxCatchUpFrameDt);
   previous = now;
