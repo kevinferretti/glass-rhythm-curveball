@@ -14,6 +14,7 @@ import {
   type ClientEnvelope,
   type ClientMessage,
   type NetworkPaddleSample,
+  type P2PSignal,
   type RoomPlayer,
   type ServerMessage,
   type TransportChannel,
@@ -62,6 +63,9 @@ const roomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const fixedDt = 1 / networkTickRate;
 const paddleSampleIntervalTicks = Math.max(1, Math.round(networkTickRate / paddleSampleRate));
 const snapshotIntervalTicks = Math.max(1, Math.round(networkTickRate / snapshotRate));
+const maxSessionDescriptionLength = 64 * 1024;
+const maxIceCandidateLength = 4096;
+const maxSignalFieldLength = 256;
 
 function emptyQueuedInput(): QueuedInput {
   return {
@@ -97,6 +101,62 @@ function sanitizeInput(input: PlayerInput | undefined, previous: QueuedInput, pa
     pointerActive: Boolean(input?.pointerActive),
     actionQueued: previous.actionQueued || Boolean(input?.actionPressed),
   };
+}
+
+function sanitizeString(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return undefined;
+  if (value.length === 0 || value.length > maxLength) return undefined;
+  return value;
+}
+
+function sanitizeOptionalString(value: unknown, maxLength: number) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return sanitizeString(value, maxLength);
+}
+
+function sanitizeOptionalNonNegativeInteger(value: unknown) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) return undefined;
+  return value;
+}
+
+function sanitizeP2PSignal(signal: P2PSignal | undefined): P2PSignal | undefined {
+  if (!signal || typeof signal !== "object") return undefined;
+
+  if (signal.kind === "offer" || signal.kind === "answer") {
+    const sdp = sanitizeString(signal.sdp, maxSessionDescriptionLength);
+    return sdp ? { kind: signal.kind, sdp } : undefined;
+  }
+
+  if (signal.kind === "iceCandidate") {
+    const candidate = sanitizeString(signal.candidate, maxIceCandidateLength);
+    const sdpMid = sanitizeOptionalString(signal.sdpMid, maxSignalFieldLength);
+    const usernameFragment = sanitizeOptionalString(signal.usernameFragment, maxSignalFieldLength);
+    const sdpMLineIndex = sanitizeOptionalNonNegativeInteger(signal.sdpMLineIndex);
+    if (
+      !candidate ||
+      (signal.sdpMid !== undefined && sdpMid === undefined) ||
+      (signal.usernameFragment !== undefined && usernameFragment === undefined) ||
+      (signal.sdpMLineIndex !== undefined && sdpMLineIndex === undefined)
+    ) {
+      return undefined;
+    }
+    return {
+      kind: "iceCandidate",
+      candidate,
+      sdpMid,
+      sdpMLineIndex,
+      usernameFragment,
+    };
+  }
+
+  if (signal.kind === "peerReady") {
+    return typeof signal.ready === "boolean" ? { kind: "peerReady", ready: signal.ready } : undefined;
+  }
+
+  return undefined;
 }
 
 function createReconnectToken() {
@@ -257,6 +317,8 @@ export class CurveballRoomServer {
       this.joinRoom(client, message.roomCode);
     } else if (message.type === "resumeRoom") {
       this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
+    } else if (message.type === "p2pSignal") {
+      this.relayP2PSignal(client, message.signal);
     } else if (message.type === "input") {
       this.updateInput(client, message.input);
     } else if (message.type === "ping") {
@@ -267,6 +329,37 @@ export class CurveballRoomServer {
         serverTime: Date.now(),
       });
     }
+  }
+
+  private relayP2PSignal(client: ClientConnection, signal: P2PSignal | undefined) {
+    if (!client.room || client.playerIndex === undefined) {
+      this.sendError(client, "not_in_room", "Client must be in a room before sending P2P signaling.");
+      return;
+    }
+
+    const normalizedSignal = sanitizeP2PSignal(signal);
+    if (!normalizedSignal) {
+      this.sendError(client, "bad_signal", "P2P signaling payload was not valid.");
+      return;
+    }
+
+    const remoteIndex = (client.playerIndex === 0 ? 1 : 0) as PlayerIndex;
+    const remoteSlot = client.room.players[remoteIndex];
+    if (remoteSlot.bot) {
+      this.sendError(client, "p2p_unavailable", "P2P signaling is only available between two human peers.");
+      return;
+    }
+    if (!remoteSlot.connection) {
+      this.sendError(client, "peer_unavailable", "The remote peer is not connected.");
+      return;
+    }
+
+    this.send(remoteSlot.connection, "reliable", {
+      type: "p2pSignal",
+      roomCode: client.room.code,
+      fromPlayerIndex: client.playerIndex,
+      signal: normalizedSignal,
+    });
   }
 
   private createRoom(client: ClientConnection) {

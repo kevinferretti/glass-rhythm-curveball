@@ -253,6 +253,62 @@ try {
   await first.waitFor((message) => message.type === "roomReady", "first roomReady");
   await second.waitFor((message) => message.type === "roomReady", "second roomReady");
 
+  first.send("reliable", { type: "p2pSignal", signal: { kind: "peerReady", ready: true } });
+  const peerReadySignal = await second.waitFor(
+    (message) => message.type === "p2pSignal" && message.fromPlayerIndex === 0 && message.signal.kind === "peerReady",
+    "peer-ready signal",
+  );
+  if (
+    peerReadySignal.type !== "p2pSignal" ||
+    peerReadySignal.roomCode !== created.roomCode ||
+    peerReadySignal.signal.kind !== "peerReady" ||
+    !peerReadySignal.signal.ready
+  ) {
+    throw new Error(`P2P peer-ready signal was not relayed to the peer: ${JSON.stringify(peerReadySignal)}`);
+  }
+
+  first.send("reliable", { type: "p2pSignal", signal: { kind: "offer", sdp: "v=0\r\no=curveball-host 1 1 IN IP4 127.0.0.1" } });
+  const offerSignal = await second.waitFor(
+    (message) => message.type === "p2pSignal" && message.fromPlayerIndex === 0 && message.signal.kind === "offer",
+    "offer signal",
+  );
+  if (offerSignal.type !== "p2pSignal" || offerSignal.signal.kind !== "offer" || !offerSignal.signal.sdp.includes("curveball-host")) {
+    throw new Error(`P2P offer signal was not relayed to the peer: ${JSON.stringify(offerSignal)}`);
+  }
+
+  second.send("reliable", { type: "p2pSignal", signal: { kind: "answer", sdp: "v=0\r\no=curveball-joiner 1 1 IN IP4 127.0.0.1" } });
+  const answerSignal = await first.waitFor(
+    (message) => message.type === "p2pSignal" && message.fromPlayerIndex === 1 && message.signal.kind === "answer",
+    "answer signal",
+  );
+  if (answerSignal.type !== "p2pSignal" || answerSignal.signal.kind !== "answer" || !answerSignal.signal.sdp.includes("curveball-joiner")) {
+    throw new Error(`P2P answer signal was not relayed to the peer: ${JSON.stringify(answerSignal)}`);
+  }
+
+  first.send("reliable", {
+    type: "p2pSignal",
+    signal: {
+      kind: "iceCandidate",
+      candidate: "candidate:1 1 udp 2122260223 192.0.2.10 54400 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      usernameFragment: "curve",
+    },
+  });
+  const iceSignal = await second.waitFor(
+    (message) => message.type === "p2pSignal" && message.fromPlayerIndex === 0 && message.signal.kind === "iceCandidate",
+    "ICE candidate signal",
+  );
+  if (
+    iceSignal.type !== "p2pSignal" ||
+    iceSignal.signal.kind !== "iceCandidate" ||
+    iceSignal.signal.sdpMid !== "0" ||
+    iceSignal.signal.sdpMLineIndex !== 0 ||
+    iceSignal.signal.usernameFragment !== "curve"
+  ) {
+    throw new Error(`P2P ICE candidate signal was not relayed to the peer: ${JSON.stringify(iceSignal)}`);
+  }
+
   first.send("unreliableSequenced", {
     type: "input",
     tick: 1,
@@ -385,6 +441,14 @@ try {
     throw new Error(`Bot room did not claim player 1 as a connected bot: ${JSON.stringify(botRoom.players)}`);
   }
   await botClient.waitFor((message) => message.type === "roomReady" && message.roomCode === botRoom.roomCode, "bot roomReady");
+  botClient.send("reliable", { type: "p2pSignal", signal: { kind: "peerReady", ready: true } });
+  const botSignalError = await botClient.waitFor(
+    (message) => message.type === "error" && message.code === "p2p_unavailable",
+    "bot-room P2P unavailable error",
+  );
+  if (botSignalError.type !== "error" || botSignalError.code !== "p2p_unavailable") {
+    throw new Error(`Bot rooms should reject P2P signaling: ${JSON.stringify(botSignalError)}`);
+  }
   botClient.send("unreliableSequenced", {
     type: "input",
     tick: 1,
@@ -407,7 +471,7 @@ try {
     "bot-room paddle sample",
   );
 
-  console.log(`Multiplayer rooms created, joined, served, validated, reconnected, and bot-tested.`);
+  console.log(`Multiplayer rooms created, joined, signaled, served, validated, reconnected, and bot-tested.`);
 } finally {
   first.close();
   second.close();

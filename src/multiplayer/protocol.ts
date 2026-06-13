@@ -13,11 +13,24 @@ export type RoomPlayer = {
   kind: "human" | "bot";
 };
 
+export type P2PSignal =
+  | { kind: "offer"; sdp: string }
+  | { kind: "answer"; sdp: string }
+  | {
+      kind: "iceCandidate";
+      candidate: string;
+      sdpMid?: string | null;
+      sdpMLineIndex?: number | null;
+      usernameFragment?: string | null;
+    }
+  | { kind: "peerReady"; ready: boolean };
+
 export type ClientReliableMessage =
   | { type: "createRoom" }
   | { type: "createBotRoom" }
   | { type: "joinRoom"; roomCode: string }
   | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
+  | { type: "p2pSignal"; signal: P2PSignal }
   | { type: "ping"; id: number; clientTime: number };
 
 export type ClientUnreliableMessage = {
@@ -69,6 +82,7 @@ export type ServerReliableMessage =
     }
   | { type: "roomReady"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
   | { type: "events"; roomCode: string; tick: number; serverTime: number; events: SimulationEvent[]; model: GameModel }
+  | { type: "p2pSignal"; roomCode: string; fromPlayerIndex: PlayerIndex; signal: P2PSignal }
   | { type: "playerDisconnected"; playerIndex: PlayerIndex; players: RoomPlayer[]; reconnectGraceMs: number }
   | { type: "playerLeft"; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | { type: "pong"; id: number; clientTime: number; serverTime: number }

@@ -27,6 +27,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Protocol-level multiplayer verification.
 - [x] Deterministic simulation verification.
 - [x] Balance harness for bot-vs-bot and perfect-tracking probes.
+- [x] Room-scoped WebRTC signaling relay for future P2P casual rooms.
 
 ## Known Issues From Manual Testing
 
@@ -59,8 +60,10 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### 2. WebRTC P2P Direct Room Prototype
 
-- [ ] Keep the existing WebSocket server-authoritative mode working because it already exists and is useful for bot rooms and comparison testing.
-- [ ] Add signaling messages to the room server for WebRTC offer, answer, ICE candidates, and peer-ready state.
+- [x] Keep the existing WebSocket server-authoritative mode working because it already exists and is useful for bot rooms and comparison testing.
+  `npm run verify:multiplayer` still exercises create, join, authoritative serve, validation, reconnect, and solo bot rooms after adding signaling.
+- [x] Add signaling messages to the room server for WebRTC offer, answer, ICE candidates, and peer-ready state.
+  The shared protocol now has a reliable `p2pSignal` payload. The room server validates and relays offer, answer, ICE candidate, and peer-ready signals between connected human slots, while bot rooms return `p2p_unavailable`.
 - [ ] Add a browser `PeerConnection` adapter that creates two data channels: reliable ordered events and unreliable/sequenced paddle/input samples.
 - [ ] Start with a host-authoritative P2P room so we can reuse the current prediction, event, snapshot, and reconciliation model quickly.
 - [ ] Add a `?p2p=1` or explicit UI option for direct casual rooms.
