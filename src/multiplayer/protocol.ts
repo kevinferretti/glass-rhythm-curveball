@@ -1,8 +1,9 @@
-import type { GameModel, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
+import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 
-export const protocolVersion = 1;
+export const protocolVersion = 2;
 export const networkTickRate = 120;
-export const snapshotRate = 60;
+export const paddleSampleRate = 30;
+export const snapshotRate = 15;
 
 export type TransportChannel = "reliable" | "unreliableSequenced";
 
@@ -24,23 +25,38 @@ export type ClientUnreliableMessage = {
 
 export type ClientMessage = ClientReliableMessage | ClientUnreliableMessage;
 
+export type NetworkPaddleSample = {
+  index: PlayerIndex;
+  pos: PaddleState["pos"];
+  vel: PaddleState["vel"];
+  target: PaddleState["target"];
+};
+
 export type ServerReliableMessage =
-  | { type: "hello"; serverTime: number; tickRate: number; snapshotRate: number }
-  | { type: "roomCreated"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[]; tick: number; model: GameModel }
-  | { type: "roomJoined"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[]; tick: number; model: GameModel }
-  | { type: "roomReady"; roomCode: string; players: RoomPlayer[]; tick: number; model: GameModel }
-  | { type: "events"; tick: number; events: SimulationEvent[] }
+  | { type: "hello"; serverTime: number; tickRate: number; paddleSampleRate: number; snapshotRate: number }
+  | { type: "roomCreated"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | { type: "roomJoined"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | { type: "roomReady"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | { type: "events"; tick: number; serverTime: number; events: SimulationEvent[]; model: GameModel }
   | { type: "playerLeft"; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | { type: "pong"; id: number; clientTime: number; serverTime: number }
   | { type: "error"; code: string; message: string };
 
-export type ServerUnreliableMessage = {
-  type: "snapshot";
-  roomCode: string;
-  tick: number;
-  serverTime: number;
-  model: GameModel;
-};
+export type ServerUnreliableMessage =
+  | {
+      type: "snapshot";
+      roomCode: string;
+      tick: number;
+      serverTime: number;
+      model: GameModel;
+    }
+  | {
+      type: "paddleSample";
+      roomCode: string;
+      tick: number;
+      serverTime: number;
+      paddles: NetworkPaddleSample[];
+    };
 
 export type ServerMessage = ServerReliableMessage | ServerUnreliableMessage;
 

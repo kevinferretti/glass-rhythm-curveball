@@ -1,7 +1,16 @@
 import WebSocket from "ws";
 
 import { CurveballRoomServer } from "../server/RoomServer";
-import { makeEnvelope, type ClientMessage, type ServerEnvelope, type ServerMessage, type TransportChannel } from "../src/multiplayer/protocol";
+import {
+  makeEnvelope,
+  networkTickRate,
+  paddleSampleRate,
+  snapshotRate,
+  type ClientMessage,
+  type ServerEnvelope,
+  type ServerMessage,
+  type TransportChannel,
+} from "../src/multiplayer/protocol";
 
 type MessagePredicate = (message: ServerMessage) => boolean;
 
@@ -74,7 +83,10 @@ const second = new TestClient(url);
 
 try {
   await first.waitForOpen();
-  await first.waitFor((message) => message.type === "hello", "first hello");
+  const firstHello = await first.waitFor((message) => message.type === "hello", "first hello");
+  if (firstHello.type !== "hello" || firstHello.tickRate !== networkTickRate || firstHello.paddleSampleRate !== paddleSampleRate || firstHello.snapshotRate !== snapshotRate) {
+    throw new Error(`Unexpected hello payload: ${JSON.stringify(firstHello)}`);
+  }
   first.send("reliable", { type: "createRoom" });
   const created = await first.waitFor((message) => message.type === "roomCreated", "roomCreated");
   if (created.type !== "roomCreated") throw new Error("Unexpected room creation response.");
@@ -116,12 +128,29 @@ try {
     "serve event",
   );
   if (serveEvents.type !== "events") throw new Error("Unexpected serve event envelope.");
+  if (serveEvents.model.state.serving || Math.abs(serveEvents.model.ball.vel.z) <= 0) {
+    throw new Error(`Authoritative event did not carry the post-serve model: ${JSON.stringify(serveEvents.model)}`);
+  }
+
+  const paddleSample = await first.waitFor(
+    (message) => message.type === "paddleSample" && message.paddles.length === 2,
+    "paddle sample",
+  );
+  if (paddleSample.type !== "paddleSample") throw new Error("Unexpected paddle sample response.");
+  const paddleSampleInterval = Math.max(1, Math.round(networkTickRate / paddleSampleRate));
+  if (paddleSample.tick % paddleSampleInterval !== 0) {
+    throw new Error(`Paddle sample tick ${paddleSample.tick} did not align to interval ${paddleSampleInterval}.`);
+  }
 
   const snapshot = await first.waitFor(
     (message) => message.type === "snapshot" && !message.model.state.serving && Math.abs(message.model.ball.vel.z) > 0,
     "post-serve snapshot",
   );
   if (snapshot.type !== "snapshot") throw new Error("Unexpected snapshot response.");
+  const snapshotInterval = Math.max(1, Math.round(networkTickRate / snapshotRate));
+  if (snapshot.tick % snapshotInterval !== 0) {
+    throw new Error(`Snapshot tick ${snapshot.tick} did not align to interval ${snapshotInterval}.`);
+  }
 
   const playerMoved = Math.abs(snapshot.model.player.pos.x - 1.4) < 0.001 && Math.abs(snapshot.model.player.pos.y + 0.6) < 0.001;
   if (!playerMoved) {

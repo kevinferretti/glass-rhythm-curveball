@@ -57,7 +57,8 @@ function frame(now: number) {
   if (onlineClient) {
     while (accumulator >= fixedDt) {
       const playerInput = pointer.consumeInput();
-      onlineClient.sendInput(tick, playerInput);
+      const events = onlineClient.updateFixed(fixedDt, playerInput);
+      view.applySimulationEvents(events);
       accumulator -= fixedDt;
       tick += 1;
     }
@@ -76,7 +77,10 @@ function frame(now: number) {
     }
   }
 
-  view.updateVisuals(frameDt, simulation, now);
+  onlineClient?.advancePresentation(frameDt);
+  view.updateVisuals(frameDt, simulation, now, {
+    ballOffset: onlineClient?.getBallVisualOffset(),
+  });
   hud.update(
     simulation.state,
     simulation.ball,

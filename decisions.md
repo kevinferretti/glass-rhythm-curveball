@@ -43,9 +43,11 @@
 - Use Vite, TypeScript, and Three.js for the browser-first prototype.
 - Keep physics custom while the game is still a focused paddle-ball duel.
 - Use automated Playwright verification for canvas rendering, ball movement, paddle reach, and viewport framing.
+- Online multiplayer is server-authoritative over WebSocket rooms. The protocol keeps reliable and unreliable/sequenced channels explicit so WebTransport can be added later without reshaping game code.
+- Online feel should come from local prediction, opponent paddle interpolation, authoritative event fast-forward, and small visual correction blending rather than streaming rendered positions from the server.
 
 ## Deferred
 
-- Online multiplayer should eventually be server-authoritative.
+- WebTransport is deferred until hosting/browser support makes it worth adding as a second transport adapter.
 - Obstacles and powerups are deferred until the base duel has a clear skill ceiling.
 - Ranked should avoid random powerups; casual modes can explore them later.

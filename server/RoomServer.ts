@@ -2,14 +2,16 @@ import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 
 import { GameSimulation } from "../src/game/GameSimulation";
-import { cloneGameModel, type GameModel, type PlayerIndex, type PlayerInput } from "../src/game/state";
+import { cloneGameModel, type GameModel, type PaddleState, type PlayerIndex, type PlayerInput } from "../src/game/state";
 import {
   makeEnvelope,
   networkTickRate,
+  paddleSampleRate,
   protocolVersion,
   snapshotRate,
   type ClientEnvelope,
   type ClientMessage,
+  type NetworkPaddleSample,
   type RoomPlayer,
   type ServerMessage,
   type TransportChannel,
@@ -46,6 +48,7 @@ type Room = {
 
 const roomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const fixedDt = 1 / networkTickRate;
+const paddleSampleIntervalTicks = Math.max(1, Math.round(networkTickRate / paddleSampleRate));
 const snapshotIntervalTicks = Math.max(1, Math.round(networkTickRate / snapshotRate));
 
 function emptyQueuedInput(): QueuedInput {
@@ -79,6 +82,15 @@ function sanitizeInput(input: PlayerInput | undefined, previous: QueuedInput): Q
 
 function serializeModel(model: GameModel) {
   return cloneGameModel(model);
+}
+
+function serializePaddle(index: PlayerIndex, paddle: PaddleState): NetworkPaddleSample {
+  return {
+    index,
+    pos: { x: paddle.pos.x, y: paddle.pos.y },
+    vel: { x: paddle.vel.x, y: paddle.vel.y },
+    target: { x: paddle.target.x, y: paddle.target.y },
+  };
 }
 
 export class CurveballRoomServer {
@@ -156,6 +168,7 @@ export class CurveballRoomServer {
       type: "hello",
       serverTime: Date.now(),
       tickRate: networkTickRate,
+      paddleSampleRate,
       snapshotRate,
     });
 
@@ -230,9 +243,16 @@ export class CurveballRoomServer {
       playerIndex: 0,
       players: roomPlayers(room),
       tick: room.tick,
+      serverTime: Date.now(),
       model: serializeModel(room.simulation.model),
     });
-    this.send(client, "reliable", { type: "events", tick: room.tick, events: initialEvents });
+    this.send(client, "reliable", {
+      type: "events",
+      tick: room.tick,
+      serverTime: Date.now(),
+      events: initialEvents,
+      model: serializeModel(room.simulation.model),
+    });
   }
 
   private joinRoom(client: ClientConnection, requestedCode: string) {
@@ -265,6 +285,7 @@ export class CurveballRoomServer {
       playerIndex: client.playerIndex,
       players: roomPlayers(room),
       tick: room.tick,
+      serverTime: Date.now(),
       model: serializeModel(room.simulation.model),
     });
 
@@ -274,6 +295,7 @@ export class CurveballRoomServer {
         roomCode: room.code,
         players: roomPlayers(room),
         tick: room.tick,
+        serverTime: Date.now(),
         model: serializeModel(room.simulation.model),
       });
       this.startRoom(room);
@@ -316,12 +338,27 @@ export class CurveballRoomServer {
       return tickInput;
     }) as [PlayerInput, PlayerInput];
 
-    const eventTick = room.tick;
-    const events = room.simulation.updateFixed(fixedDt, inputs, eventTick);
+    const events = room.simulation.updateFixed(fixedDt, inputs, room.tick);
     room.tick += 1;
 
     if (events.length > 0) {
-      this.broadcast(room, "reliable", { type: "events", tick: eventTick, events });
+      this.broadcast(room, "reliable", {
+        type: "events",
+        tick: room.tick,
+        serverTime: Date.now(),
+        events,
+        model: serializeModel(room.simulation.model),
+      });
+    }
+
+    if (room.tick % paddleSampleIntervalTicks === 0) {
+      this.broadcast(room, "unreliableSequenced", {
+        type: "paddleSample",
+        roomCode: room.code,
+        tick: room.tick,
+        serverTime: Date.now(),
+        paddles: [serializePaddle(0, room.simulation.player), serializePaddle(1, room.simulation.bot)],
+      });
     }
 
     if (room.tick % snapshotIntervalTicks === 0) {

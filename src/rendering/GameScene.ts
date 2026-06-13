@@ -17,11 +17,17 @@ type VisualContext = {
   bot: PaddleState;
 };
 
+type VisualAdjustments = {
+  ballOffset?: Vec3;
+};
+
 type PaddleVisual = {
   group: THREE.Group;
   fill: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshPhysicalMaterial>;
   rim: THREE.LineSegments<THREE.EdgesGeometry<THREE.PlaneGeometry>, THREE.LineBasicMaterial>;
 };
+
+const maxTrailPoints = 38;
 
 function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number) {
   return new THREE.LineBasicMaterial({
@@ -125,11 +131,12 @@ export class GameScene {
     this.scene.add(this.ballMesh);
 
     const initialBallPoint = new THREE.Vector3(0, 0, -arena.wallZ + paddles.wallInset + physics.serveBallOffset);
-    this.trailGeometry = new THREE.BufferGeometry().setFromPoints([initialBallPoint, initialBallPoint]);
+    const initialTrailPoints = Array.from({ length: maxTrailPoints }, () => initialBallPoint.clone());
+    this.trailGeometry = new THREE.BufferGeometry().setFromPoints(initialTrailPoints);
     this.trailMaterial = makeLineMaterial("#6bf2ff", 0.75);
     this.scene.add(new THREE.Line(this.trailGeometry, this.trailMaterial));
 
-    this.waveGeometry = new THREE.BufferGeometry().setFromPoints([initialBallPoint, initialBallPoint]);
+    this.waveGeometry = new THREE.BufferGeometry().setFromPoints(initialTrailPoints);
     this.waveMaterial = makeLineMaterial("#ffcf7a", 0.48);
     this.scene.add(new THREE.Line(this.waveGeometry, this.waveMaterial));
 
@@ -202,14 +209,34 @@ export class GameScene {
     this.pulses.push({ mesh, age: 0, duration, maxScale, material });
   }
 
-  updateVisuals(dt: number, context: VisualContext, now: number) {
+  updateVisuals(dt: number, context: VisualContext, now: number, adjustments: VisualAdjustments = {}) {
+    const visualBall = adjustments.ballOffset
+      ? {
+          ...context.ball,
+          pos: {
+            x: context.ball.pos.x + adjustments.ballOffset.x,
+            y: context.ball.pos.y + adjustments.ballOffset.y,
+            z: context.ball.pos.z + adjustments.ballOffset.z,
+          },
+        }
+      : context.ball;
+    const visualContext: VisualContext =
+      visualBall === context.ball
+        ? context
+        : {
+            state: context.state,
+            ball: visualBall,
+            player: context.player,
+            bot: context.bot,
+          };
+
     this.updatePaddleMesh(this.playerPaddle, context.player);
     this.updatePaddleMesh(this.botPaddle, context.bot);
-    this.ballMesh.position.set(context.ball.pos.x, context.ball.pos.y, context.ball.pos.z);
+    this.ballMesh.position.set(visualBall.pos.x, visualBall.pos.y, visualBall.pos.z);
     const localPaddle = this.getLocalPaddle(context);
     const remotePaddle = this.getRemotePaddle(context);
-    const nearAmount = this.getBallNearAmount(context.ball, localPaddle, remotePaddle);
-    this.updateReadabilityCues(nearAmount, context, now);
+    const nearAmount = this.getBallNearAmount(visualBall, localPaddle, remotePaddle);
+    this.updateReadabilityCues(nearAmount, visualContext, now);
     const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
     const ballMaterial = this.ballMesh.material;
@@ -227,7 +254,7 @@ export class GameScene {
     this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, cameraRig.z, 1 - Math.exp(-2.5 * dt));
     this.camera.lookAt(localPaddle.pos.x * 0.05, localPaddle.pos.y * 0.05, this.localPlayer === 0 ? 1.6 : -1.6);
 
-    this.updateTrail(context.ball, now);
+    this.updateTrail(visualBall, now);
     this.updatePulses(dt);
   }
 
@@ -437,7 +464,7 @@ export class GameScene {
 
   private updateTrail(ball: BallState, now: number) {
     this.trailPoints.unshift(toThreeVector3(ball.pos));
-    if (this.trailPoints.length > 38) {
+    if (this.trailPoints.length > maxTrailPoints) {
       this.trailPoints.pop();
     }
     this.trailGeometry.setFromPoints(this.trailPoints);
