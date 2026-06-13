@@ -10,5 +10,12 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false
   },
-  "include": ["server/**/*.ts", "scripts/verify-multiplayer.ts", "src/config.ts", "src/game/**/*.ts", "src/multiplayer/protocol.ts"]
+  "include": [
+    "server/**/*.ts",
+    "scripts/verify-multiplayer.ts",
+    "src/config.ts",
+    "src/game/**/*.ts",
+    "src/multiplayer/protocol.ts",
+    "src/multiplayer/interpolation.ts"
+  ]
 }

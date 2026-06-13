@@ -14,6 +14,7 @@ import {
   type TransportChannel,
 } from "../src/multiplayer/protocol";
 import { lengthVec2 } from "../src/game/vector";
+import { opponentInterpolationDelayMs, opponentInterpolationDelayTicks } from "../src/multiplayer/interpolation";
 
 type MessagePredicate = (message: ServerMessage) => boolean;
 
@@ -156,6 +157,28 @@ function assertOnlinePaddleFeelProfile() {
 }
 
 assertOnlinePaddleFeelProfile();
+
+function assertOpponentInterpolationDelayProfile() {
+  const directPath = opponentInterpolationDelayMs({ rttMs: 20, rttJitterMs: 0, paddleJitterMs: 0 });
+  const nominalVps = opponentInterpolationDelayMs({ rttMs: 80, rttJitterMs: 6, paddleJitterMs: 4 });
+  const noisyVps = opponentInterpolationDelayMs({ rttMs: 140, rttJitterMs: 20, paddleJitterMs: 14 });
+  const noisyTicks = opponentInterpolationDelayTicks({ rttMs: 140, rttJitterMs: 20, paddleJitterMs: 14 });
+
+  if (directPath < 70 || directPath > 80) {
+    throw new Error(`Direct-path interpolation delay should stay near two 30 Hz samples: ${directPath}`);
+  }
+  if (nominalVps < 88 || nominalVps > 100) {
+    throw new Error(`Nominal VPS interpolation delay should stay below the old 100+ ms feel: ${nominalVps}`);
+  }
+  if (noisyVps < nominalVps || noisyVps > 150) {
+    throw new Error(`Noisy interpolation delay should adapt upward without exceeding the tuned cap: ${JSON.stringify({ nominalVps, noisyVps })}`);
+  }
+  if (noisyTicks <= 0 || noisyTicks > Math.round((150 / 1000) * networkTickRate)) {
+    throw new Error(`Interpolation delay ticks exceeded the tuned cap: ${noisyTicks}`);
+  }
+}
+
+assertOpponentInterpolationDelayProfile();
 
 const server = new CurveballRoomServer();
 const { port } = await server.listen({ host: "127.0.0.1", port: 0 });

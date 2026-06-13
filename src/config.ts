@@ -47,6 +47,14 @@ export const physics = {
 export const multiplayer = {
   maxPaddleSpeed: 28,
   maxPaddleAcceleration: 520,
+  opponentInterpolation: {
+    minDelayMs: 72,
+    maxDelayMs: 150,
+    sampleSafetyIntervals: 1.25,
+    oneWayLatencyWeight: 0.5,
+    rttJitterWeight: 1,
+    paddleJitterWeight: 1.75,
+  },
   reconnectGraceMs: 30_000,
   reconnectBaseDelayMs: 450,
   reconnectMaxDelayMs: 5_000,

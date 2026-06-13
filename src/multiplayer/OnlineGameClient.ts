@@ -2,6 +2,7 @@ import { GameSimulation } from "../game/GameSimulation";
 import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 import { cloneVec3, lengthVec3, type Vec2, type Vec3 } from "../game/vector";
 import { multiplayer } from "../config";
+import { opponentInterpolationDelayTicks } from "./interpolation";
 import {
   makeEnvelope,
   networkTickRate,
@@ -677,8 +678,11 @@ export class OnlineGameClient {
   }
 
   private interpolationDelayTicks() {
-    const delayMs = clamp(96 + this.rttJitterMs * 1.5 + this.paddleJitterMs * 2 + this.rttMs * 0.12, 80, 180);
-    return Math.round((delayMs / 1000) * networkTickRate);
+    return opponentInterpolationDelayTicks({
+      rttMs: this.rttMs,
+      rttJitterMs: this.rttJitterMs,
+      paddleJitterMs: this.paddleJitterMs,
+    });
   }
 
   private shouldBlendEventCorrection(events: readonly SimulationEvent[]) {

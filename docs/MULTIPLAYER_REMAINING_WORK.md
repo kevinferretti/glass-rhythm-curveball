@@ -49,7 +49,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   See `docs/NETWORK_FEEL_MANUAL_TEST.md`.
 - [x] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
   Human online paddles now use `28` max speed and `520` max acceleration, while solo online bot rooms keep the deterministic bot's practice-mode movement profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or reverting to near-teleport caps.
-- [ ] Tune opponent interpolation delay bounds after local control feels right.
+- [x] Tune opponent interpolation delay bounds after local control feels right.
+  Opponent interpolation now uses explicit bounds: about two 30 Hz samples for low-latency paths, a nominal VPS profile under 100 ms, and a 150 ms cap for noisy paths. `npm run verify:multiplayer` guards the delay profile.
 - [ ] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
 - [ ] Decide whether online practice and ranked should use identical paddle physicality.
 - [ ] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
