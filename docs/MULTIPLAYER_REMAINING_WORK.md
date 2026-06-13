@@ -104,11 +104,14 @@ Progress checklist for taking multiplayer from the current playable prototype to
   The same harness injects a stuck PeerConnection, waits for the direct setup timeout, and verifies the retry plus server-routed actions are visible while the server-routed room remains playable.
 - [x] Add browser test for player 2 mirrored camera, pointer wall, score labels, and serve hints.
   The browser harness verifies player 2 assignment, localized labels/scores, opponent-serving hint, and far-wall pointer mapping through the debug input boundary.
-- [ ] Add browser test for reconnect/resume after page reload.
+- [x] Add browser test for reconnect/resume after page reload.
+  `npm run verify:multiplayer:browser` now reloads the host page inside the same browser context, verifies localStorage-backed resume into the original room, and confirms the guest returns to ready state.
 - [x] Add browser test for stale bot-room URL recovery.
   Covered by `npm run verify:multiplayer:browser` through `?online=1&bot=1&room=ZZZZZ` recovery into a fresh bot room.
-- [ ] Add browser test that local predicted paddle movement starts immediately after pointer movement.
-- [ ] Add browser test that authoritative snapshots do not erase local serve/hit response during the snapshot hold window.
+- [x] Add browser test that local predicted paddle movement starts immediately after pointer movement.
+  The browser harness now samples local paddle and target movement after a few animation frames in a real solo online bot room.
+- [x] Add browser test that authoritative snapshots do not erase local serve/hit response during the snapshot hold window.
+  The browser harness now uses a verify-only WebSocket wrapper to delay authoritative serve/hit events while allowing snapshots through, then verifies the hold counter advances without erasing local serve motion.
 
 ### 4. Online UX
 
@@ -225,9 +228,9 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Two-browser create/join test passes.
 - [x] Solo online bot browser test passes.
 - [x] P2P direct room browser test passes.
-- [ ] Reconnect/reload browser test passes.
+- [x] Reconnect/reload browser test passes.
 - [x] Player 2 mirror test passes.
-- [ ] Prediction/snapshot-hold behavior has browser coverage.
+- [x] Prediction/snapshot-hold behavior has browser coverage.
 
 ### Milestone D: Playable Public Test
 

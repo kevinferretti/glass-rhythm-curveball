@@ -22,6 +22,9 @@ type DebugSnapshot = {
     ready: boolean;
     status: string;
     connected: boolean;
+    predictedTick: number;
+    heldSnapshots: number;
+    duplicatePredictedEvents: number;
   };
   pointer?: {
     active: boolean;
@@ -165,6 +168,21 @@ async function clickServe(page: Page) {
   await dispatchPointerClick(page, viewport.width * 0.56, viewport.height * 0.5);
 }
 
+async function waitForAnimationFrames(page: Page, frames: number) {
+  await page.evaluate(`new Promise((resolve) => {
+    let remaining = ${Math.max(Math.floor(frames), 1)};
+    function step() {
+      remaining -= 1;
+      if (remaining <= 0) {
+        resolve();
+        return;
+      }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  })`);
+}
+
 async function assertServeStarts(page: Page, label: string) {
   const before = await snapshot(page);
   await clickServe(page);
@@ -262,6 +280,28 @@ async function verifyTwoBrowserCreateJoin(baseUrl: string, wsUrl: string) {
   await guestContext.close();
 }
 
+async function verifyReconnectResumeAfterReload(baseUrl: string, wsUrl: string) {
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  try {
+    const host = await newDebugPage(hostContext, appUrl(baseUrl, wsUrl));
+    const roomCode = await waitForRoom(host);
+    const guest = await newDebugPage(guestContext, appUrl(baseUrl, wsUrl, { room: roomCode }));
+    await Promise.all([waitForReady(host, "reload host initial"), waitForReady(guest, "reload guest initial")]);
+
+    await host.reload({ waitUntil: "domcontentloaded" });
+    await host.waitForFunction(() => Boolean(window.__curveballDebug));
+    const resumedHost = await waitForReady(host, "reload host resumed", 12_000);
+    const resumedGuest = await waitForReady(guest, "reload guest after host resume", 12_000);
+    assert(resumedHost.online?.roomCode === roomCode, `Reloaded host did not resume the original room: ${JSON.stringify(resumedHost.online)}`);
+    assert(resumedHost.online.localPlayer === 0, `Reloaded host did not keep player 0 slot: ${JSON.stringify(resumedHost.online)}`);
+    assert(resumedGuest.online?.ready, `Guest did not return to ready after host resume: ${JSON.stringify(resumedGuest.online)}`);
+  } finally {
+    await hostContext.close();
+    await guestContext.close();
+  }
+}
+
 async function verifySoloBotAndStaleRecovery(baseUrl: string, wsUrl: string) {
   const context = await browser.newContext();
   const page = await newDebugPage(context, appUrl(baseUrl, wsUrl, { bot: "1", room: "ZZZZZ" }));
@@ -273,6 +313,155 @@ async function verifySoloBotAndStaleRecovery(baseUrl: string, wsUrl: string) {
   assert(opponentLabel === "BOT", `Online bot room did not distinguish bot opponent: ${opponentLabel}`);
   await assertServeStarts(page, "solo online bot room");
   await context.close();
+}
+
+async function verifyPredictedPaddleStartsImmediately(baseUrl: string, wsUrl: string) {
+  const context = await browser.newContext();
+  try {
+    const page = await newDebugPage(context, appUrl(baseUrl, wsUrl, { bot: "1" }));
+    await waitForReady(page, "prediction bot room");
+    const viewport = page.viewportSize() ?? { width: 960, height: 640 };
+    const before = await snapshot(page);
+    await dispatchPointerMove(page, viewport.width * 0.86, viewport.height * 0.38);
+    await waitForAnimationFrames(page, 4);
+
+    const moved = await snapshot(page);
+    const targetDelta = Math.hypot(moved.localPaddleTarget[0] - before.localPaddle[0], moved.localPaddleTarget[1] - before.localPaddle[1]);
+    const paddleDelta = Math.hypot(moved.localPaddle[0] - before.localPaddle[0], moved.localPaddle[1] - before.localPaddle[1]);
+    if (targetDelta <= 0.2 || paddleDelta <= 0.015) {
+      throw new Error(
+        `Local predicted paddle movement did not start quickly: ${JSON.stringify({
+          before: {
+            online: before.online,
+            localPaddle: before.localPaddle,
+            localPaddleTarget: before.localPaddleTarget,
+            pointer: before.pointer,
+          },
+          afterFrames: {
+            online: moved.online,
+            localPaddle: moved.localPaddle,
+            localPaddleTarget: moved.localPaddleTarget,
+            pointer: moved.pointer,
+            targetDelta,
+            paddleDelta,
+          },
+        })}`,
+      );
+    }
+    assert(
+      moved.online?.predictedTick !== undefined && moved.online.predictedTick > (before.online?.predictedTick ?? 0),
+      `Prediction tick did not advance during immediate paddle movement: ${JSON.stringify({ before: before.online, after: moved.online })}`,
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+async function installDelayedAuthoritativeServeEvents(context: BrowserContext, delayMs: number) {
+  await context.addInitScript({
+    content: String.raw`
+      (() => {
+        const NativeWebSocket = window.WebSocket;
+        const shouldDelay = (event) => {
+          try {
+            const envelope = JSON.parse(String(event.data));
+            return envelope?.channel === "reliable"
+              && envelope?.message?.type === "events"
+              && Array.isArray(envelope.message.events)
+              && envelope.message.events.some((item) => item?.type === "serve" || item?.type === "paddleHit");
+          } catch {
+            return false;
+          }
+        };
+
+        class DelayedWebSocket extends NativeWebSocket {
+          addEventListener(type, listener, options) {
+            if (type !== "message" || typeof listener !== "function") {
+              return super.addEventListener(type, listener, options);
+            }
+            return super.addEventListener(
+              type,
+              function(event) {
+                if (shouldDelay(event)) {
+                  window.setTimeout(() => listener.call(this, event), DELAY_MS);
+                  return;
+                }
+                listener.call(this, event);
+              },
+              options,
+            );
+          }
+
+          set onmessage(listener) {
+            if (typeof listener !== "function") {
+              super.onmessage = listener;
+              return;
+            }
+            super.onmessage = function(event) {
+              if (shouldDelay(event)) {
+                window.setTimeout(() => listener.call(this, event), DELAY_MS);
+                return;
+              }
+              listener.call(this, event);
+            };
+          }
+
+          get onmessage() {
+            return super.onmessage;
+          }
+        }
+
+        Object.defineProperty(DelayedWebSocket, "CONNECTING", { value: NativeWebSocket.CONNECTING });
+        Object.defineProperty(DelayedWebSocket, "OPEN", { value: NativeWebSocket.OPEN });
+        Object.defineProperty(DelayedWebSocket, "CLOSING", { value: NativeWebSocket.CLOSING });
+        Object.defineProperty(DelayedWebSocket, "CLOSED", { value: NativeWebSocket.CLOSED });
+        window.WebSocket = DelayedWebSocket;
+      })();
+    `.replaceAll("DELAY_MS", String(delayMs)),
+  });
+}
+
+async function verifySnapshotHoldPreservesLocalServe(baseUrl: string, wsUrl: string) {
+  const context = await browser.newContext();
+  try {
+    await installDelayedAuthoritativeServeEvents(context, 900);
+    const page = await newDebugPage(context, appUrl(baseUrl, wsUrl, { bot: "1" }));
+    await waitForReady(page, "snapshot hold bot room");
+    const before = await snapshot(page);
+    await clickServe(page);
+
+    await page.waitForFunction(
+      (initialHeldSnapshots) => {
+        const current = window.__curveballDebug?.snapshot() as DebugSnapshot | undefined;
+        return Boolean(
+          current?.online?.ready &&
+            current.online.heldSnapshots > initialHeldSnapshots &&
+            !current.serving &&
+            (current.timing?.ballTravel ?? 0) > 0.25,
+        );
+      },
+      before.online?.heldSnapshots ?? 0,
+      { timeout: 2_500 },
+    );
+    const afterHold = await snapshot(page);
+    assert(
+      (afterHold.online?.heldSnapshots ?? 0) > (before.online?.heldSnapshots ?? 0),
+      `Snapshot hold counter did not advance after local serve prediction: ${JSON.stringify({ before: before.online, after: afterHold.online })}`,
+    );
+    assert(
+      (afterHold.timing?.ballTravel ?? 0) > (before.timing?.ballTravel ?? 0) + 0.25,
+      `Held snapshot erased local serve motion: ${JSON.stringify({ before, after: afterHold })}`,
+    );
+
+    await waitForOnline(
+      page,
+      (state) => (state.online?.duplicatePredictedEvents ?? 0) > 0,
+      "delayed authoritative serve reconciliation",
+      4_000,
+    );
+  } finally {
+    await context.close();
+  }
 }
 
 async function verifyP2PDirectOpenClose(baseUrl: string, wsUrl: string) {
@@ -506,10 +695,19 @@ try {
   vite = viteStarted.server;
   const baseUrl = viteStarted.baseUrl;
 
-  await verifyTwoBrowserCreateJoin(baseUrl, wsUrl);
-  await verifySoloBotAndStaleRecovery(baseUrl, wsUrl);
-  await verifyP2PDirectOpenClose(baseUrl, wsUrl);
-  await verifyDirectFailureState(baseUrl, wsUrl);
+  async function runCheck(name: string, check: () => Promise<void>) {
+    console.error(`verify:${name}:start`);
+    await check();
+    console.error(`verify:${name}:pass`);
+  }
+
+  await runCheck("two-browser-create-join", () => verifyTwoBrowserCreateJoin(baseUrl, wsUrl));
+  await runCheck("reconnect-resume-after-reload", () => verifyReconnectResumeAfterReload(baseUrl, wsUrl));
+  await runCheck("solo-online-bot-stale-recovery-and-serve", () => verifySoloBotAndStaleRecovery(baseUrl, wsUrl));
+  await runCheck("local-predicted-paddle-starts-immediately", () => verifyPredictedPaddleStartsImmediately(baseUrl, wsUrl));
+  await runCheck("snapshot-hold-preserves-local-serve", () => verifySnapshotHoldPreservesLocalServe(baseUrl, wsUrl));
+  await runCheck("p2p-direct-open-close", () => verifyP2PDirectOpenClose(baseUrl, wsUrl));
+  await runCheck("direct-connection-failed-ui", () => verifyDirectFailureState(baseUrl, wsUrl));
 
   console.log(
     JSON.stringify(
@@ -518,7 +716,10 @@ try {
         wsUrl,
         verified: [
           "two-browser-create-join",
+          "reconnect-resume-after-reload",
           "solo-online-bot-stale-recovery-and-serve",
+          "local-predicted-paddle-starts-immediately",
+          "snapshot-hold-preserves-local-serve",
           "player-2-camera-label-serve-hint-and-pointer-wall",
           "p2p-direct-open-close",
           "direct-connection-failed-ui",
@@ -529,7 +730,7 @@ try {
     ),
   );
 } finally {
+  await browser.close();
   await vite?.close();
   await roomServer.close();
-  await browser.close();
 }
