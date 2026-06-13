@@ -309,6 +309,11 @@ const url = `ws://127.0.0.1:${port}/multiplayer`;
 
 type IntrospectedRoom = {
   simulation: GameSimulation;
+  audit: {
+    impossibleInputCount: [number, number];
+    actionSpamCount: [number, number];
+    suspiciousPacketCount: number;
+  };
 };
 
 function serverRoom(code: string) {
@@ -333,9 +338,15 @@ try {
   if (firstHello.type !== "hello" || firstHello.tickRate !== networkTickRate || firstHello.paddleSampleRate !== paddleSampleRate || firstHello.snapshotRate !== snapshotRate) {
     throw new Error(`Unexpected hello payload: ${JSON.stringify(firstHello)}`);
   }
+  if (!firstHello.sessionId.startsWith("anon_")) {
+    throw new Error(`Server did not assign an anonymous session identity: ${JSON.stringify(firstHello)}`);
+  }
   first.send("reliable", { type: "createRoom" });
   const created = await first.waitFor((message) => message.type === "roomCreated", "roomCreated");
   if (created.type !== "roomCreated") throw new Error("Unexpected room creation response.");
+  if (!created.matchId.startsWith("match_")) {
+    throw new Error(`Server did not assign a match ID: ${JSON.stringify(created)}`);
+  }
 
   await second.waitForOpen();
   await second.waitFor((message) => message.type === "hello", "second hello");
@@ -343,6 +354,9 @@ try {
   const joined = await second.waitFor((message) => message.type === "roomJoined", "roomJoined");
   if (joined.type !== "roomJoined" || joined.playerIndex !== 1) {
     throw new Error(`Second client did not join as player 1: ${JSON.stringify(joined)}`);
+  }
+  if (joined.matchId !== created.matchId) {
+    throw new Error(`Joined client did not receive the authoritative match ID: ${JSON.stringify({ created, joined })}`);
   }
   if (!joined.reconnectToken) {
     throw new Error("Joined client did not receive a reconnect token.");
@@ -499,6 +513,35 @@ try {
   if (lengthVec2(validationSnapshot.model.player.vel) > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
     throw new Error(`Server did not cap authoritative paddle speed: ${JSON.stringify(validationSnapshot.model.player.vel)}`);
   }
+  const validationRoom = serverRoom(created.roomCode);
+  if (validationRoom.audit.impossibleInputCount[0] < 1 || validationRoom.audit.suspiciousPacketCount < 1) {
+    throw new Error(`Server audit did not count impossible input: ${JSON.stringify(validationRoom.audit)}`);
+  }
+
+  first.send("unreliableSequenced", {
+    type: "input",
+    tick: validationSnapshot.tick + 2,
+    input: {
+      targetX: 0,
+      targetY: 0,
+      pointerActive: true,
+      actionPressed: true,
+    },
+  });
+  first.send("unreliableSequenced", {
+    type: "input",
+    tick: validationSnapshot.tick + 3,
+    input: {
+      targetX: 0,
+      targetY: 0,
+      pointerActive: true,
+      actionPressed: true,
+    },
+  });
+  await wait(30);
+  if (validationRoom.audit.actionSpamCount[0] < 1) {
+    throw new Error(`Server audit did not count action spam: ${JSON.stringify(validationRoom.audit)}`);
+  }
 
   second.close();
   await first.waitFor((message) => message.type === "playerDisconnected" && message.playerIndex === 1, "playerDisconnected");
@@ -541,6 +584,7 @@ try {
   );
   if (
     rematchStarted.type !== "rematchStarted" ||
+    rematchStarted.matchId === created.matchId ||
     rematchStarted.model.state.winner ||
     rematchStarted.model.state.playerScore !== 0 ||
     rematchStarted.model.state.botScore !== 0 ||

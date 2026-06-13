@@ -1,10 +1,13 @@
 import { createServer, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { randomBytes } from "node:crypto";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 
-import { multiplayer } from "../src/config";
+import { arena, multiplayer } from "../src/config";
 import { GameSimulation } from "../src/game/GameSimulation";
-import { type PlayerIndex, type PlayerInput } from "../src/game/state";
+import { type PlayerIndex, type PlayerInput, type SimulationEvent } from "../src/game/state";
+import { lengthVec2 } from "../src/game/vector";
 import {
   consumeQueuedPlayerInput,
   createQueuedPlayerInput,
@@ -46,6 +49,10 @@ type RoomServerOptions = {
   waitingRoomTimeoutMs?: number;
   finishedRoomTimeoutMs?: number;
   maxRoomLifetimeMs?: number;
+  actionPressMinIntervalTicks?: number;
+  replayCaptureTicks?: number;
+  matchResultsPath?: string;
+  suspiciousReplayDir?: string;
 };
 
 type ResolvedRoomServerOptions = Required<RoomServerOptions>;
@@ -58,6 +65,7 @@ type RateBucket = {
 type ClientConnection = {
   id: string;
   ws: WebSocket;
+  sessionId: string;
   sequence: number;
   lastReliableSequence: number;
   lastUnreliableSequence: number;
@@ -81,6 +89,7 @@ type PlayerSlot = {
 
 type Room = {
   code: string;
+  matchId: string;
   simulation: GameSimulation;
   tick: number;
   players: [PlayerSlot, PlayerSlot];
@@ -91,7 +100,28 @@ type Room = {
   createdAt: number;
   lastActivityAt: number;
   finishedAt?: number;
+  audit: MatchAudit;
+  replayFrames: ReplayFrame[];
   interval?: NodeJS.Timeout;
+};
+
+type MatchAudit = {
+  maxPaddleSpeed: [number, number];
+  maxPaddleAcceleration: [number, number];
+  impossibleInputCount: [number, number];
+  actionPressCount: [number, number];
+  actionSpamCount: [number, number];
+  staleInputCount: [number, number];
+  suspiciousPacketCount: number;
+  lastActionTick: [number | undefined, number | undefined];
+  previousVelocity: [{ x: number; y: number }, { x: number; y: number }];
+  replayPersisted: boolean;
+};
+
+type ReplayFrame = {
+  tick: number;
+  inputs: [PlayerInput, PlayerInput];
+  events: SimulationEvent[];
 };
 
 type ServerMetrics = {
@@ -129,6 +159,10 @@ const defaultServerOptions: ResolvedRoomServerOptions = {
   waitingRoomTimeoutMs: Number(process.env.WAITING_ROOM_TIMEOUT_MS ?? 5 * 60_000),
   finishedRoomTimeoutMs: Number(process.env.FINISHED_ROOM_TIMEOUT_MS ?? 2 * 60_000),
   maxRoomLifetimeMs: Number(process.env.MAX_ROOM_LIFETIME_MS ?? 2 * 60 * 60_000),
+  actionPressMinIntervalTicks: Number(process.env.ACTION_PRESS_MIN_INTERVAL_TICKS ?? Math.round(networkTickRate * 0.2)),
+  replayCaptureTicks: Number(process.env.REPLAY_CAPTURE_TICKS ?? networkTickRate * 45),
+  matchResultsPath: process.env.MATCH_RESULTS_PATH ?? "artifacts/match-results.jsonl",
+  suspiciousReplayDir: process.env.SUSPICIOUS_REPLAY_DIR ?? "artifacts/suspicious-replays",
 };
 
 function roomPlayers(room: Room): RoomPlayer[] {
@@ -197,6 +231,32 @@ function sanitizeP2PSignal(signal: P2PSignal | undefined): P2PSignal | undefined
 
 function createReconnectToken() {
   return randomBytes(24).toString("base64url");
+}
+
+function createSessionId() {
+  return `anon_${randomBytes(12).toString("base64url")}`;
+}
+
+function createMatchId() {
+  return `match_${randomBytes(12).toString("base64url")}`;
+}
+
+function createMatchAudit(): MatchAudit {
+  return {
+    maxPaddleSpeed: [0, 0],
+    maxPaddleAcceleration: [0, 0],
+    impossibleInputCount: [0, 0],
+    actionPressCount: [0, 0],
+    actionSpamCount: [0, 0],
+    staleInputCount: [0, 0],
+    suspiciousPacketCount: 0,
+    lastActionTick: [undefined, undefined],
+    previousVelocity: [
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+    ],
+    replayPersisted: false,
+  };
 }
 
 function clearSlotCleanup(slot: PlayerSlot) {
@@ -345,6 +405,7 @@ export class CurveballRoomServer {
     const client: ClientConnection = {
       id: `${this.nextClientId}`,
       ws,
+      sessionId: createSessionId(),
       sequence: 0,
       lastReliableSequence: -1,
       lastUnreliableSequence: -1,
@@ -365,6 +426,7 @@ export class CurveballRoomServer {
       tickRate: networkTickRate,
       paddleSampleRate,
       snapshotRate,
+      sessionId: client.sessionId,
     });
 
     ws.on("message", (raw) => {
@@ -414,7 +476,13 @@ export class CurveballRoomServer {
     }
 
     if (envelope.channel === "unreliableSequenced") {
-      if (envelope.sequence <= client.lastUnreliableSequence) return;
+      if (envelope.sequence <= client.lastUnreliableSequence) {
+        if (envelope.message.type === "input" && client.room && client.playerIndex !== undefined) {
+          client.room.audit.staleInputCount[client.playerIndex] += 1;
+          client.room.audit.suspiciousPacketCount += 1;
+        }
+        return;
+      }
       client.lastUnreliableSequence = envelope.sequence;
     } else {
       if (envelope.sequence <= client.lastReliableSequence) return;
@@ -560,6 +628,7 @@ export class CurveballRoomServer {
     this.broadcast(room, "reliable", {
       type: "p2pDirectStarted",
       roomCode: room.code,
+      matchId: room.matchId,
       players: roomPlayers(room),
       tick: room.tick,
       serverTime: Date.now(),
@@ -575,6 +644,7 @@ export class CurveballRoomServer {
     const now = Date.now();
     const room: Room = {
       code: this.createRoomCode(),
+      matchId: createMatchId(),
       simulation: new GameSimulation(),
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, {}],
@@ -584,6 +654,8 @@ export class CurveballRoomServer {
       rematchRequested: [false, false],
       createdAt: now,
       lastActivityAt: now,
+      audit: createMatchAudit(),
+      replayFrames: [],
     };
     this.rooms.set(room.code, room);
     this.log("room_created", { roomCode: room.code, clientId: client.id, bot: false });
@@ -596,6 +668,7 @@ export class CurveballRoomServer {
     this.send(client, "reliable", {
       type: "roomCreated",
       roomCode: room.code,
+      matchId: room.matchId,
       playerIndex: 0,
       reconnectToken: room.players[0].reconnectToken ?? "",
       players: roomPlayers(room),
@@ -622,6 +695,7 @@ export class CurveballRoomServer {
     const now = Date.now();
     const room: Room = {
       code: this.createRoomCode(),
+      matchId: createMatchId(),
       simulation: new GameSimulation(),
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, { bot: true }],
@@ -631,6 +705,8 @@ export class CurveballRoomServer {
       rematchRequested: [false, false],
       createdAt: now,
       lastActivityAt: now,
+      audit: createMatchAudit(),
+      replayFrames: [],
     };
     this.rooms.set(room.code, room);
     this.log("room_created", { roomCode: room.code, clientId: client.id, bot: true });
@@ -643,6 +719,7 @@ export class CurveballRoomServer {
     this.send(client, "reliable", {
       type: "roomCreated",
       roomCode: room.code,
+      matchId: room.matchId,
       playerIndex: 0,
       reconnectToken: room.players[0].reconnectToken ?? "",
       players: roomPlayers(room),
@@ -661,6 +738,7 @@ export class CurveballRoomServer {
     this.broadcast(room, "reliable", {
       type: "roomReady",
       roomCode: room.code,
+      matchId: room.matchId,
       players: roomPlayers(room),
       tick: room.tick,
       serverTime: Date.now(),
@@ -699,6 +777,7 @@ export class CurveballRoomServer {
     this.send(client, "reliable", {
       type: "roomJoined",
       roomCode: room.code,
+      matchId: room.matchId,
       playerIndex: client.playerIndex,
       reconnectToken: room.players[playerIndex].reconnectToken ?? "",
       players: roomPlayers(room),
@@ -711,6 +790,7 @@ export class CurveballRoomServer {
       this.broadcast(room, "reliable", {
         type: "roomReady",
         roomCode: room.code,
+        matchId: room.matchId,
         players: roomPlayers(room),
         tick: room.tick,
         serverTime: Date.now(),
@@ -757,6 +837,7 @@ export class CurveballRoomServer {
     this.send(client, "reliable", {
       type: "roomResumed",
       roomCode: room.code,
+      matchId: room.matchId,
       playerIndex,
       reconnectToken,
       players: roomPlayers(room),
@@ -769,6 +850,7 @@ export class CurveballRoomServer {
       this.broadcast(room, "reliable", {
         type: "roomReady",
         roomCode: room.code,
+        matchId: room.matchId,
         players: roomPlayers(room),
         tick: room.tick,
         serverTime: Date.now(),
@@ -810,12 +892,16 @@ export class CurveballRoomServer {
 
     room.rematchRequested = [false, false];
     room.inputs = [createQueuedPlayerInput(), createQueuedPlayerInput()];
+    room.matchId = createMatchId();
+    room.audit = createMatchAudit();
+    room.replayFrames = [];
     const events = room.simulation.restartMatch();
     room.finishedAt = undefined;
     this.log("rematch_started", { roomCode: room.code });
     this.broadcast(room, "reliable", {
       type: "rematchStarted",
       roomCode: room.code,
+      matchId: room.matchId,
       players: roomPlayers(room),
       tick: room.tick,
       serverTime: Date.now(),
@@ -830,10 +916,123 @@ export class CurveballRoomServer {
   private updateInput(client: ClientConnection, input: PlayerInput) {
     if (!client.room || client.playerIndex === undefined) return;
     if (client.room.p2pDirectActive) return;
+    const room = client.room;
+    const playerIndex = client.playerIndex;
+    const paddle = playerIndex === 0 ? room.simulation.player : room.simulation.bot;
+    const inputForQueue = { ...input };
+    if (this.inputTargetIsImpossible(input, paddle)) {
+      room.audit.impossibleInputCount[playerIndex] += 1;
+      room.audit.suspiciousPacketCount += 1;
+    }
+    if (input.actionPressed) {
+      room.audit.actionPressCount[playerIndex] += 1;
+      const previousActionTick = room.audit.lastActionTick[playerIndex];
+      if (previousActionTick !== undefined && room.tick - previousActionTick < this.options.actionPressMinIntervalTicks) {
+        inputForQueue.actionPressed = false;
+        room.audit.actionSpamCount[playerIndex] += 1;
+        room.audit.suspiciousPacketCount += 1;
+      } else {
+        room.audit.lastActionTick[playerIndex] = room.tick;
+      }
+    }
     const current = client.room.inputs[client.playerIndex];
-    const paddle = client.playerIndex === 0 ? client.room.simulation.player : client.room.simulation.bot;
-    client.room.inputs[client.playerIndex] = queuePlayerInput(input, current, paddle);
-    this.touchRoom(client.room);
+    client.room.inputs[client.playerIndex] = queuePlayerInput(inputForQueue, current, paddle);
+    this.touchRoom(room);
+  }
+
+  private inputTargetIsImpossible(input: PlayerInput, paddle: { size: number }) {
+    const limitX = arena.width / 2 - paddle.size / 2 - 0.08;
+    const limitY = arena.height / 2 - paddle.size / 2 - 0.08;
+    return (
+      typeof input.targetX !== "number" ||
+      typeof input.targetY !== "number" ||
+      !Number.isFinite(input.targetX) ||
+      !Number.isFinite(input.targetY) ||
+      Math.abs(input.targetX) > limitX + 0.001 ||
+      Math.abs(input.targetY) > limitY + 0.001
+    );
+  }
+
+  private recordAuditAfterStep(room: Room, previousVelocity: [{ x: number; y: number }, { x: number; y: number }]) {
+    const paddles = [room.simulation.player, room.simulation.bot] as const;
+    for (const [index, paddle] of paddles.entries()) {
+      const playerIndex = index as PlayerIndex;
+      const speed = lengthVec2(paddle.vel);
+      const acceleration = Math.hypot(paddle.vel.x - previousVelocity[playerIndex].x, paddle.vel.y - previousVelocity[playerIndex].y) / fixedDt;
+      room.audit.maxPaddleSpeed[playerIndex] = Math.max(room.audit.maxPaddleSpeed[playerIndex], speed);
+      room.audit.maxPaddleAcceleration[playerIndex] = Math.max(room.audit.maxPaddleAcceleration[playerIndex], acceleration);
+      room.audit.previousVelocity[playerIndex] = { x: paddle.vel.x, y: paddle.vel.y };
+    }
+  }
+
+  private captureReplayFrame(room: Room, inputs: [PlayerInput, PlayerInput], events: SimulationEvent[]) {
+    room.replayFrames.push({
+      tick: room.tick,
+      inputs: [
+        { ...inputs[0] },
+        { ...inputs[1] },
+      ],
+      events,
+    });
+    if (room.replayFrames.length > this.options.replayCaptureTicks) {
+      room.replayFrames.splice(0, room.replayFrames.length - this.options.replayCaptureTicks);
+    }
+  }
+
+  private auditSummary(room: Room) {
+    return {
+      maxPaddleSpeed: room.audit.maxPaddleSpeed.map((value) => Math.round(value * 1000) / 1000),
+      maxPaddleAcceleration: room.audit.maxPaddleAcceleration.map((value) => Math.round(value * 1000) / 1000),
+      impossibleInputCount: room.audit.impossibleInputCount,
+      actionPressCount: room.audit.actionPressCount,
+      actionSpamCount: room.audit.actionSpamCount,
+      staleInputCount: room.audit.staleInputCount,
+      suspiciousPacketCount: room.audit.suspiciousPacketCount,
+    };
+  }
+
+  private recordMatchResult(room: Room, events: readonly SimulationEvent[]) {
+    const matchEnd = events.find((event) => event.type === "matchEnd");
+    if (!matchEnd || matchEnd.type !== "matchEnd") return;
+
+    const result = {
+      matchId: room.matchId,
+      endedAt: new Date().toISOString(),
+      mode: room.players.some((slot) => slot.bot) ? "online-bot" : room.p2pDirectActive ? "p2p-direct" : "server-routed",
+      winner: matchEnd.winner,
+      score: {
+        player: room.simulation.state.playerScore,
+        opponent: room.simulation.state.botScore,
+      },
+      audit: this.auditSummary(room),
+    };
+    void this.appendJsonLine(this.options.matchResultsPath, result);
+    if (room.audit.suspiciousPacketCount > 0) {
+      void this.persistSuspiciousReplay(room, result);
+    }
+  }
+
+  private async appendJsonLine(path: string, value: unknown) {
+    await mkdir(dirname(path), { recursive: true });
+    await appendFile(path, `${JSON.stringify(value)}\n`, "utf8");
+  }
+
+  private async persistSuspiciousReplay(room: Room, result: unknown) {
+    if (room.audit.replayPersisted) return;
+    room.audit.replayPersisted = true;
+    await mkdir(this.options.suspiciousReplayDir, { recursive: true });
+    await writeFile(
+      join(this.options.suspiciousReplayDir, `${room.matchId}.json`),
+      JSON.stringify(
+        {
+          result,
+          replayFrames: room.replayFrames,
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
   }
 
   private startRoom(room: Room) {
@@ -872,13 +1071,20 @@ export class CurveballRoomServer {
       return consumeQueuedPlayerInput(input);
     }) as [PlayerInput, PlayerInput];
 
+    const previousVelocity: [{ x: number; y: number }, { x: number; y: number }] = [
+      { x: room.simulation.player.vel.x, y: room.simulation.player.vel.y },
+      { x: room.simulation.bot.vel.x, y: room.simulation.bot.vel.y },
+    ];
     const events = room.simulation.updateFixed(fixedDt, inputs, room.tick);
     room.tick += 1;
+    this.recordAuditAfterStep(room, previousVelocity);
+    this.captureReplayFrame(room, inputs, events);
 
     if (events.length > 0) {
       if (events.some((event) => event.type === "matchEnd")) {
         room.finishedAt = Date.now();
         this.log("match_finished", { roomCode: room.code });
+        this.recordMatchResult(room, events);
       }
       this.broadcast(room, "reliable", {
         type: "events",

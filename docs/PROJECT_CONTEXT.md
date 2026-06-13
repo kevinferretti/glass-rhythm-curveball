@@ -94,6 +94,11 @@ Durable project knowledge for future contributors and agents.
     * Server WebSocket ping/pong heartbeat terminates stale connections, idle unaffiliated clients are closed, abandoned waiting rooms and finished rooms expire, and every room has a max lifetime.
     * `/healthz` returns aggregate metrics only: active rooms, connected clients, bot rooms, P2P rooms, reconnects, room errors, signaling count, rate-limit drops, average reported RTT, and shutdown notices.
     * Shutdown sends `serverShutdown` before closing sockets so browsers show a visible server-shutdown state.
+  * Anonymous session and match identity now exist at the protocol layer:
+    * Each WebSocket connection receives an `anon_*` `sessionId` in `hello`.
+    * Each room receives a server-generated `match_*` match ID, and server-routed rematches rotate to a new match ID.
+    * Match-end summaries append to `MATCH_RESULTS_PATH` with mode, winner, score, match ID, and audit summary.
+  * Server-side abuse/fairness audit data is room-owned. The server counts impossible targets, action spam, stale sequenced inputs, suspicious packets, max paddle speed, and max paddle acceleration. Rooms keep a rolling deterministic input/event replay and persist suspicious replay JSON under `SUSPICIOUS_REPLAY_DIR` when suspicious matches finish.
   * Match presentation is transport-agnostic. The browser tracks total hits, longest rally, match duration, match point, and final summary/share text from simulation events, so server-routed and direct P2P rooms can reuse the same HUD behavior.
   * P2P PeerConnection creation is deferred until `roomReady` or incoming signaling, not `roomCreated`, so a lone host cannot emit `peerReady` before a guest slot exists. The online client also re-announces local peer readiness after offer/answer handling if DataChannels are already open, making peer-ready signaling idempotent across setup ordering.
   * Ranked P2P rollback, lockstep, server-referee, and automatic fallback remain deferred to the explicit evaluation steps in `docs/MULTIPLAYER_REMAINING_WORK.md`. The current app keeps casual/private host-authoritative P2P query-gated and preserves server-routed rooms as a manual mode.

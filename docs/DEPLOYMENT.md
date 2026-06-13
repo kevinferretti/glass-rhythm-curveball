@@ -28,6 +28,10 @@ Server:
 - `WAITING_ROOM_TIMEOUT_MS`: abandoned one-player waiting rooms are closed after this duration, default `300000ms`.
 - `FINISHED_ROOM_TIMEOUT_MS`: finished rooms are closed after this duration if no rematch starts, default `120000ms`.
 - `MAX_ROOM_LIFETIME_MS`: absolute room lifetime cap, default `7200000ms`.
+- `ACTION_PRESS_MIN_INTERVAL_TICKS`: minimum ticks between accepted action presses per player, default 20% of one network second.
+- `REPLAY_CAPTURE_TICKS`: rolling input/event frames retained per room for suspicious replay capture, default 45 seconds.
+- `MATCH_RESULTS_PATH`: JSONL match result output path, default `artifacts/match-results.jsonl`.
+- `SUSPICIOUS_REPLAY_DIR`: directory for suspicious replay JSON files, default `artifacts/suspicious-replays`.
 
 Client build:
 

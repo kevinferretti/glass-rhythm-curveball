@@ -228,6 +228,7 @@ export class OnlineGameClient {
   private connected = false;
   private ready = false;
   private roomCode = "";
+  private matchId = "";
   private playingBot = false;
   private players: RoomPlayer[] = [];
   private p2pDirectActive = false;
@@ -598,6 +599,7 @@ export class OnlineGameClient {
 
     if (message.type === "roomCreated" || message.type === "roomJoined" || message.type === "roomResumed") {
       this.roomCode = message.roomCode;
+      this.matchId = message.matchId;
       this.assignedPlayer = message.playerIndex;
       this.playingBot = this.remotePlayerIsBot(message.players, message.playerIndex);
       this.players = message.players;
@@ -616,6 +618,7 @@ export class OnlineGameClient {
 
     if (message.type === "roomReady") {
       this.roomCode = message.roomCode;
+      this.matchId = message.matchId;
       this.players = message.players;
       this.ready = true;
       this.syncClockFromServerTime(message.serverTime);
@@ -637,6 +640,7 @@ export class OnlineGameClient {
 
     if (message.type === "p2pDirectStarted") {
       this.players = message.players;
+      this.matchId = message.matchId;
       this.p2pStatus = this.p2pDirectActive ? "DIRECT CONFIRMED" : "DIRECT READY";
       return;
     }
@@ -650,6 +654,7 @@ export class OnlineGameClient {
 
     if (message.type === "rematchStarted") {
       this.players = message.players;
+      this.matchId = message.matchId;
       this.rematchRequested = false;
       this.ready = true;
       this.status = "";
@@ -864,6 +869,7 @@ export class OnlineGameClient {
       this.p2pHostRoom = new HostAuthoritativeP2PRoom({
         simulation: this.simulation,
         roomCode: this.roomCode,
+        matchId: this.matchId,
         players: this.players,
         startTick: this.predictedTick,
         send: (channel, message) => {

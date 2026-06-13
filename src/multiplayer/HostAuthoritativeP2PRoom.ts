@@ -21,6 +21,7 @@ import { serializeModel, serializePaddle } from "./serialization";
 type HostAuthoritativeP2PRoomOptions = {
   simulation: GameSimulation;
   roomCode: string;
+  matchId: string;
   players: RoomPlayer[];
   startTick: number;
   send: (channel: TransportChannel, message: ServerMessage) => void;
@@ -49,6 +50,7 @@ export class HostAuthoritativeP2PRoom {
     this.options.send("reliable", {
       type: "roomReady",
       roomCode: this.options.roomCode,
+      matchId: this.options.matchId,
       players: this.options.players,
       tick: this.tick,
       serverTime: this.now(),
@@ -85,6 +87,7 @@ export class HostAuthoritativeP2PRoom {
     this.options.send("reliable", {
       type: "rematchStarted",
       roomCode: this.options.roomCode,
+      matchId: this.options.matchId,
       players: this.options.players,
       tick: this.tick,
       serverTime: this.now(),

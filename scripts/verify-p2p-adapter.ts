@@ -302,6 +302,7 @@ function verifyHostAuthoritativeRoom() {
   const room = new HostAuthoritativeP2PRoom({
     simulation,
     roomCode: "P2P01",
+    matchId: "match_verify",
     players: [
       { index: 0, connected: true, kind: "human" },
       { index: 1, connected: true, kind: "human" },

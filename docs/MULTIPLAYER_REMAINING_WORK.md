@@ -197,15 +197,20 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### 8. Abuse And Fairness
 
-- [ ] Keep target clamping and stale sequenced input rejection.
-- [ ] Validate action press frequency to prevent serve/restart spam.
-- [ ] Add server-side impossible-input counters.
-- [ ] Decide acceptable online paddle caps separately for casual, bot test, and ranked.
+- [x] Keep target clamping and stale sequenced input rejection.
+  Protocol verification now also asserts impossible targets are counted by the server audit path.
+- [x] Validate action press frequency to prevent serve/restart spam.
+  Server input handling drops action presses that arrive inside `ACTION_PRESS_MIN_INTERVAL_TICKS` and counts them as suspicious.
+- [x] Add server-side impossible-input counters.
+- [x] Decide acceptable online paddle caps separately for casual, bot test, and ranked.
+  Human casual/private and future ranked currently share the frozen online profile; online bot rooms keep the deterministic bot profile for comparison testing.
 - [ ] Consider separating movement responsiveness from spin generation, so responsive control does not create exploit-level spin.
-- [ ] Add server-side match audit summary: max paddle speed observed, max acceleration observed, correction count, suspicious packet count.
-- [ ] Add deterministic replay capture for suspicious matches.
-- [ ] Treat host-authoritative P2P as casual/private until host advantage and cheat risks are addressed.
-- [ ] Defer ranked P2P anti-cheat/referee design until the casual P2P prototype proves the latency win.
+- [x] Add server-side match audit summary: max paddle speed observed, max acceleration observed, correction count, suspicious packet count.
+  The audit summary records max paddle speed/acceleration, impossible targets, action spam, stale inputs, and suspicious packet counts. Client-side correction counts remain visible through browser diagnostics rather than server authority.
+- [x] Add deterministic replay capture for suspicious matches.
+  Rooms retain a rolling authoritative input/event replay and persist it under `SUSPICIOUS_REPLAY_DIR` when the match audit is suspicious.
+- [x] Treat host-authoritative P2P as casual/private until host advantage and cheat risks are addressed.
+- [x] Defer ranked P2P anti-cheat/referee design until the casual P2P prototype proves the latency win.
 - [ ] Decide whether ranked needs stronger anti-cheat before public release.
 
 ### 9. Transport Roadmap
@@ -222,11 +227,14 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### 10. Ranked Foundation
 
-- [ ] Add account identity or anonymous session identity.
+- [x] Add account identity or anonymous session identity.
+  The server assigns each WebSocket connection an anonymous `anon_*` session ID in `hello`.
 - [ ] Add matchmaking queue after lobby-code play is solid.
-- [ ] Add persistent match result recording.
+- [x] Add persistent match result recording.
+  Match-end summaries append to `MATCH_RESULTS_PATH` as JSONL with match ID, score, mode, winner, and audit summary.
 - [ ] Add ranked scoring rules, including whether matches require win-by-2.
-- [ ] Add server-authoritative match IDs.
+- [x] Add server-authoritative match IDs.
+  Rooms receive `match_*` IDs from the server, and rematches rotate to a new match ID.
 - [ ] Add reconnect rules specific to ranked.
 - [ ] Add abuse reporting or match replay export if ranked becomes public.
 
@@ -270,8 +278,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 ### Milestone E: Ranked-Ready Direction
 
 - [ ] Match lifecycle rules are explicit.
-- [ ] Abuse/fairness counters exist.
-- [ ] Persistent match IDs/results exist.
+- [x] Abuse/fairness counters exist.
+- [x] Persistent match IDs/results exist.
 - [ ] Ranked reconnect/forfeit rules exist.
 - [ ] P2P ranked decision is based on measured latency wins, host advantage, and cheat risk.
 - [ ] WebTransport decision is based on measured server-routed bottlenecks, not speculation.

@@ -52,10 +52,11 @@ export type NetworkPaddleSample = {
 };
 
 export type ServerReliableMessage =
-  | { type: "hello"; serverTime: number; tickRate: number; paddleSampleRate: number; snapshotRate: number }
+  | { type: "hello"; serverTime: number; tickRate: number; paddleSampleRate: number; snapshotRate: number; sessionId: string }
   | {
       type: "roomCreated";
       roomCode: string;
+      matchId: string;
       playerIndex: PlayerIndex;
       reconnectToken: string;
       players: RoomPlayer[];
@@ -66,6 +67,7 @@ export type ServerReliableMessage =
   | {
       type: "roomJoined";
       roomCode: string;
+      matchId: string;
       playerIndex: PlayerIndex;
       reconnectToken: string;
       players: RoomPlayer[];
@@ -76,6 +78,7 @@ export type ServerReliableMessage =
   | {
       type: "roomResumed";
       roomCode: string;
+      matchId: string;
       playerIndex: PlayerIndex;
       reconnectToken: string;
       players: RoomPlayer[];
@@ -83,12 +86,13 @@ export type ServerReliableMessage =
       serverTime: number;
       model: GameModel;
     }
-  | { type: "roomReady"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
-  | { type: "p2pDirectStarted"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number }
+  | { type: "roomReady"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | { type: "p2pDirectStarted"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number }
   | { type: "rematchRequested"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | {
       type: "rematchStarted";
       roomCode: string;
+      matchId: string;
       players: RoomPlayer[];
       tick: number;
       serverTime: number;
