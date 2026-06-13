@@ -10,6 +10,7 @@ import { PointerController } from "./input/PointerController";
 import { getMultiplayerUrl, getRoomCodeFromLocation, OnlineGameClient, shouldUseOnlineBot, shouldUseOnlineMode } from "./multiplayer/OnlineGameClient";
 import { GameScene } from "./rendering/GameScene";
 import { HudPresenter } from "./ui/HudPresenter";
+import { NetworkDebugOverlay, shouldShowNetworkDebugOverlay } from "./ui/NetworkDebugOverlay";
 
 const dom = getGameDom();
 const view = new GameScene(dom.canvas);
@@ -66,6 +67,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
     })
   : undefined;
 onlineClient?.connect();
+const networkDebugOverlay = shouldShowNetworkDebugOverlay(window.location) ? new NetworkDebugOverlay() : undefined;
 
 function resize() {
   view.resize(window.innerWidth, window.innerHeight);
@@ -176,6 +178,7 @@ function frame(now: number) {
         }
       : undefined,
   );
+  networkDebugOverlay?.update(onlineClient?.getNetworkDebug());
   view.render();
   requestAnimationFrame(frame);
 }

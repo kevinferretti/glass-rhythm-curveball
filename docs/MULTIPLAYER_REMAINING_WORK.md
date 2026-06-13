@@ -34,18 +34,19 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Fixed by moving online control toward high validation caps and shared paddle physicality instead of a low `24` speed cap.
 - [ ] Re-test local paddle feel over the public VPS after the latest cap/physicality changes.
 - [ ] Record whether remaining roughness is local paddle feel, opponent paddle jitter, ball correction, missed hit feel, room flow, or server deployment instability.
-- [ ] Add in-game or debug-panel visibility for the existing network metrics so manual testers do not need the browser console.
+- [x] Add in-game or debug-panel visibility for the existing network metrics so manual testers do not need the browser console.
 - [ ] Measure whether same-city players get materially better direct-path latency than the VPS path.
 
 ## Recommended Order
 
 ### 1. Network Feel And Diagnostics
 
-- [ ] Add a lightweight network debug overlay gated by a query param such as `?netdebug=1`.
-- [ ] Show RTT, RTT jitter, paddle sample jitter, interpolation delay, predicted tick, remote sample count, correction distance, reconnect attempts, and room code.
-- [ ] Log or surface ball correction magnitude when authoritative events/snapshots reconcile.
-- [ ] Add counters for held snapshots, ignored stale packets, and duplicate predicted event suppression.
-- [ ] Add a simple manual test script for solo bot mode: open URL, serve, move aggressively, observe debug values, note feel.
+- [x] Add a lightweight network debug overlay gated by a query param such as `?netdebug=1`.
+- [x] Show RTT, RTT jitter, paddle sample jitter, interpolation delay, predicted tick, remote sample count, correction distance, reconnect attempts, and room code.
+- [x] Log or surface ball correction magnitude when authoritative events/snapshots reconcile.
+- [x] Add counters for held snapshots, ignored stale packets, and duplicate predicted event suppression.
+- [x] Add a simple manual test script for solo bot mode: open URL, serve, move aggressively, observe debug values, note feel.
+  See `docs/NETWORK_FEEL_MANUAL_TEST.md`.
 - [ ] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
 - [ ] Tune opponent interpolation delay bounds after local control feels right.
 - [ ] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.

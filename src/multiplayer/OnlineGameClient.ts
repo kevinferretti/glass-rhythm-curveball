@@ -42,6 +42,33 @@ type StoredRoomSession = {
   reconnectToken: string;
 };
 
+export type NetworkDebugSnapshot = {
+  roomCode: string;
+  localPlayer: PlayerIndex;
+  ready: boolean;
+  connected: boolean;
+  status: string;
+  rttMs: number;
+  rttJitterMs: number;
+  paddleJitterMs: number;
+  interpolationDelayTicks: number;
+  interpolationDelayMs: number;
+  predictedTick: number;
+  remoteSamples: number;
+  reconnectAttempts: number;
+  lastCorrectionDistance: number;
+  maxCorrectionDistance: number;
+  correctionSamples: number;
+  blendedCorrections: number;
+  hardCorrections: number;
+  heldSnapshots: number;
+  ignoredStalePackets: number;
+  ignoredStaleSnapshots: number;
+  ignoredStaleEvents: number;
+  ignoredStaleSequences: number;
+  duplicatePredictedEvents: number;
+};
+
 const fixedDt = 1 / networkTickRate;
 const inputSendIntervalTicks = 2;
 const maxHistoryTicks = networkTickRate * 6;
@@ -120,6 +147,10 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
+function roundDistance(value: number) {
+  return Math.round(value * 1000) / 1000;
+}
+
 function eventLooksPredicted(predictedEvents: readonly SimulationEvent[], event: SimulationEvent) {
   return predictedEvents.some((predicted) => eventsMatch(predicted, event));
 }
@@ -185,6 +216,17 @@ export class OnlineGameClient {
   private paddleJitterMs = 0;
   private previousRttMs?: number;
   private previousPaddleArrivalMs?: number;
+  private lastCorrectionDistance = 0;
+  private maxCorrectionDistance = 0;
+  private correctionSamples = 0;
+  private blendedCorrections = 0;
+  private hardCorrections = 0;
+  private heldSnapshots = 0;
+  private ignoredStalePackets = 0;
+  private ignoredStaleSnapshots = 0;
+  private ignoredStaleEvents = 0;
+  private ignoredStaleSequences = 0;
+  private duplicatePredictedEvents = 0;
 
   constructor(
     private readonly simulation: GameSimulation,
@@ -215,7 +257,8 @@ export class OnlineGameClient {
     return this.ballVisualOffset;
   }
 
-  getNetworkDebug() {
+  getNetworkDebug(): NetworkDebugSnapshot {
+    const interpolationDelayTicks = this.interpolationDelayTicks();
     return {
       roomCode: this.roomCode,
       localPlayer: this.assignedPlayer,
@@ -225,10 +268,22 @@ export class OnlineGameClient {
       rttMs: Math.round(this.rttMs),
       rttJitterMs: Math.round(this.rttJitterMs),
       paddleJitterMs: Math.round(this.paddleJitterMs),
-      interpolationDelayTicks: this.interpolationDelayTicks(),
+      interpolationDelayTicks,
+      interpolationDelayMs: Math.round((interpolationDelayTicks / networkTickRate) * 1000),
       predictedTick: this.predictedTick,
       remoteSamples: this.remotePaddleSamples.length,
       reconnectAttempts: this.reconnectAttempts,
+      lastCorrectionDistance: roundDistance(this.lastCorrectionDistance),
+      maxCorrectionDistance: roundDistance(this.maxCorrectionDistance),
+      correctionSamples: this.correctionSamples,
+      blendedCorrections: this.blendedCorrections,
+      hardCorrections: this.hardCorrections,
+      heldSnapshots: this.heldSnapshots,
+      ignoredStalePackets: this.ignoredStalePackets,
+      ignoredStaleSnapshots: this.ignoredStaleSnapshots,
+      ignoredStaleEvents: this.ignoredStaleEvents,
+      ignoredStaleSequences: this.ignoredStaleSequences,
+      duplicatePredictedEvents: this.duplicatePredictedEvents,
     };
   }
 
@@ -356,7 +411,11 @@ export class OnlineGameClient {
     }
 
     if (envelope.channel === "unreliableSequenced") {
-      if (envelope.sequence <= this.lastUnreliableSequence) return;
+      if (envelope.sequence <= this.lastUnreliableSequence) {
+        this.ignoredStalePackets += 1;
+        this.ignoredStaleSequences += 1;
+        return;
+      }
       this.lastUnreliableSequence = envelope.sequence;
     }
 
@@ -404,10 +463,17 @@ export class OnlineGameClient {
     }
 
     if (message.type === "snapshot") {
-      if (message.tick < this.lastSnapshotTick) return;
+      if (message.tick < this.lastSnapshotTick) {
+        this.ignoredStalePackets += 1;
+        this.ignoredStaleSnapshots += 1;
+        return;
+      }
       this.lastSnapshotTick = message.tick;
       this.seedRemotePaddleFromModel(message.model, message.tick, message.serverTime);
-      if (this.shouldHoldSnapshotForLocalPrediction(message.tick)) return;
+      if (this.shouldHoldSnapshotForLocalPrediction(message.tick)) {
+        this.heldSnapshots += 1;
+        return;
+      }
       if (this.ready) {
         this.reconcileToAuthoritativeModel(message.model, message.tick, message.serverTime, true);
       } else {
@@ -417,12 +483,17 @@ export class OnlineGameClient {
     }
 
     if (message.type === "events") {
-      if (message.tick < this.lastEventTick) return;
+      if (message.tick < this.lastEventTick) {
+        this.ignoredStalePackets += 1;
+        this.ignoredStaleEvents += 1;
+        return;
+      }
       this.lastEventTick = message.tick;
       this.pendingLocalPredictionTick = undefined;
       this.seedRemotePaddleFromModel(message.model, message.tick, message.serverTime);
       const predicted = this.predictedEventsNear(message.tick);
       const serverOnlyEvents = message.events.filter((event) => !eventLooksPredicted(predicted, event));
+      this.duplicatePredictedEvents += message.events.length - serverOnlyEvents.length;
       this.reconcileToAuthoritativeModel(message.model, message.tick, message.serverTime, this.shouldBlendEventCorrection(message.events));
       this.queuedEvents.push(...serverOnlyEvents);
       return;
@@ -640,8 +711,17 @@ export class OnlineGameClient {
       z: before.z - after.z,
     };
     const distance = lengthVec3(correction);
+    this.lastCorrectionDistance = distance;
+    this.maxCorrectionDistance = Math.max(this.maxCorrectionDistance, distance);
+    if (distance >= 0.01) {
+      this.correctionSamples += 1;
+    }
+    const hardCorrection = blendCorrection && distance > hardCorrectionDistance;
+    if (hardCorrection) {
+      this.hardCorrections += 1;
+    }
 
-    if (!blendCorrection || this.simulation.state.serving || this.simulation.state.winner || distance > hardCorrectionDistance) {
+    if (!blendCorrection || this.simulation.state.serving || this.simulation.state.winner || hardCorrection) {
       this.ballVisualOffset.x = 0;
       this.ballVisualOffset.y = 0;
       this.ballVisualOffset.z = 0;
@@ -649,6 +729,7 @@ export class OnlineGameClient {
     }
 
     if (distance < 0.01) return;
+    this.blendedCorrections += 1;
     this.ballVisualOffset.x += correction.x;
     this.ballVisualOffset.y += correction.y;
     this.ballVisualOffset.z += correction.z;
