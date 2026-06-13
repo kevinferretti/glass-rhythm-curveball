@@ -89,7 +89,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   The browser samples WebRTC selected candidate-pair RTT through `getStats()` and derives P2P packet jitter from DataChannel envelope timing. The network debug overlay shows both separately from WebSocket RTT/jitter.
 - [x] Keep P2P casual/private for now.
   Direct rooms remain opt-in behind `?p2p=1`; server-routed rooms and bot rooms remain the default.
-- [ ] After host-authoritative P2P works, evaluate whether lockstep/rollback is worth the extra complexity.
+- [x] After host-authoritative P2P works, evaluate whether lockstep/rollback is worth the extra complexity.
+  Current decision: keep casual/private P2P host-authoritative and defer lockstep/rollback or server-referee work until direct-path measurements show a ranked-safe latency win.
 
 ### 3. Browser-Level Multiplayer Tests
 
@@ -207,14 +208,16 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Add server-side impossible-input counters.
 - [x] Decide acceptable online paddle caps separately for casual, bot test, and ranked.
   Human casual/private and future ranked currently share the frozen online profile; online bot rooms keep the deterministic bot profile for comparison testing.
-- [ ] Consider separating movement responsiveness from spin generation, so responsive control does not create exploit-level spin.
+- [x] Consider separating movement responsiveness from spin generation, so responsive control does not create exploit-level spin.
+  Current decision: keep one smoothed `recentSwipe` signal but rely on `physics.maxSwipeForSpin` and spin-power ramps to cap spin independently from online paddle responsiveness; split the paths only if audits or public tests show exploit-level spin.
 - [x] Add server-side match audit summary: max paddle speed observed, max acceleration observed, correction count, suspicious packet count.
   The audit summary records max paddle speed/acceleration, impossible targets, action spam, stale inputs, and suspicious packet counts. Client-side correction counts remain visible through browser diagnostics rather than server authority.
 - [x] Add deterministic replay capture for suspicious matches.
   Rooms retain a rolling authoritative input/event replay and persist it under `SUSPICIOUS_REPLAY_DIR` when the match audit is suspicious.
 - [x] Treat host-authoritative P2P as casual/private until host advantage and cheat risks are addressed.
 - [x] Defer ranked P2P anti-cheat/referee design until the casual P2P prototype proves the latency win.
-- [ ] Decide whether ranked needs stronger anti-cheat before public release.
+- [x] Decide whether ranked needs stronger anti-cheat before public release.
+  Yes. Ranked should stay server-authoritative or gain a referee/rollback design before public release; host-authoritative P2P remains casual/private until latency, host-advantage, and cheat-risk measurements justify more work.
 
 ### 9. Transport Roadmap
 
