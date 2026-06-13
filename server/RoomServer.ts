@@ -84,6 +84,7 @@ type PlayerSlot = {
   reconnectToken?: string;
   disconnectedAt?: number;
   cleanupTimer?: NodeJS.Timeout;
+  forfeitOnGraceExpiry?: boolean;
   bot?: boolean;
 };
 
@@ -271,6 +272,10 @@ function slotIsClaimed(slot: PlayerSlot) {
 
 function roomHasClaimedHuman(room: Room) {
   return room.players.some((slot) => !slot.bot && Boolean(slot.connection || slot.reconnectToken));
+}
+
+function roomHasTwoClaimedHumans(room: Room) {
+  return room.players.every((slot) => !slot.bot && Boolean(slot.connection || slot.reconnectToken));
 }
 
 function resolveServerOptions(options: RoomServerOptions): ResolvedRoomServerOptions {
@@ -827,6 +832,7 @@ export class CurveballRoomServer {
     clearSlotCleanup(slot);
     slot.connection = client;
     slot.disconnectedAt = undefined;
+    slot.forfeitOnGraceExpiry = undefined;
     client.room = room;
     client.playerIndex = playerIndex;
     client.sequence = 0;
@@ -999,6 +1005,7 @@ export class CurveballRoomServer {
       matchId: room.matchId,
       endedAt: new Date().toISOString(),
       mode: room.players.some((slot) => slot.bot) ? "online-bot" : room.p2pDirectActive ? "p2p-direct" : "server-routed",
+      reason: matchEnd.reason ?? "score",
       winner: matchEnd.winner,
       score: {
         player: room.simulation.state.playerScore,
@@ -1047,6 +1054,33 @@ export class CurveballRoomServer {
     if (!room.interval) return;
     clearInterval(room.interval);
     room.interval = undefined;
+  }
+
+  private roomShouldForfeitOnLeave(room: Room) {
+    return !room.p2pDirectActive && !room.simulation.state.winner && roomHasTwoClaimedHumans(room);
+  }
+
+  private forfeitMatch(room: Room, forfeitingPlayer: PlayerIndex, reason: "intentional_leave" | "reconnect_grace_expired") {
+    if (room.simulation.state.winner) return;
+
+    const winner: PlayerIndex = forfeitingPlayer === 0 ? 1 : 0;
+    room.simulation.state.winner = winner === 0 ? "MATCH WON" : "MATCH LOST";
+    room.simulation.state.lastScorer = "FORFEIT";
+    room.simulation.state.serving = true;
+    room.finishedAt = Date.now();
+    room.rematchRequested = [false, false];
+
+    const events: SimulationEvent[] = [{ type: "matchEnd", winner, reason: "forfeit" }];
+    this.log("match_forfeited", { roomCode: room.code, forfeitingPlayer, winner, reason });
+    this.recordMatchResult(room, events);
+    this.broadcast(room, "reliable", {
+      type: "events",
+      roomCode: room.code,
+      tick: room.tick,
+      serverTime: Date.now(),
+      events,
+      model: serializeModel(room.simulation.model),
+    });
   }
 
   private stepRoom(room: Room) {
@@ -1123,8 +1157,10 @@ export class CurveballRoomServer {
     if (!room || playerIndex === undefined || room.players[playerIndex].connection !== client) return;
 
     const slot = room.players[playerIndex];
+    const shouldForfeit = this.roomShouldForfeitOnLeave(room);
     slot.connection = undefined;
     slot.disconnectedAt = Date.now();
+    slot.forfeitOnGraceExpiry = shouldForfeit;
     client.room = undefined;
     client.playerIndex = undefined;
     this.stopRoom(room);
@@ -1138,6 +1174,10 @@ export class CurveballRoomServer {
       slot.reconnectToken = undefined;
       slot.disconnectedAt = undefined;
       slot.cleanupTimer = undefined;
+      slot.forfeitOnGraceExpiry = undefined;
+      if (shouldForfeit) {
+        this.forfeitMatch(room, playerIndex, "intentional_leave");
+      }
       if (!roomHasClaimedHuman(room)) {
         this.rooms.delete(room.code);
         this.log("room_closed", { roomCode: room.code, reason: "last_player_left" });
@@ -1163,9 +1203,14 @@ export class CurveballRoomServer {
     clearSlotCleanup(slot);
     slot.cleanupTimer = setTimeout(() => {
       if (slot.connection || slot.disconnectedAt === undefined) return;
+      const shouldForfeitAfterGrace = Boolean(slot.forfeitOnGraceExpiry);
       slot.reconnectToken = undefined;
       slot.disconnectedAt = undefined;
       slot.cleanupTimer = undefined;
+      slot.forfeitOnGraceExpiry = undefined;
+      if (shouldForfeitAfterGrace) {
+        this.forfeitMatch(room, playerIndex, "reconnect_grace_expired");
+      }
 
       if (!roomHasClaimedHuman(room)) {
         this.rooms.delete(room.code);

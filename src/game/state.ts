@@ -68,7 +68,7 @@ export type SimulationEvent =
   | { type: "wallBounce"; axis: "x" | "y"; x: number; y: number; z: number }
   | { type: "paddleHit"; player: PlayerIndex; direction: ServerDirection; ball: BallSnapshot }
   | { type: "score"; scorer: PlayerIndex; playerScore: number; botScore: number }
-  | { type: "matchEnd"; winner: PlayerIndex };
+  | { type: "matchEnd"; winner: PlayerIndex; reason?: "score" | "forfeit" };
 
 export function createPaddleState(z: number): PaddleState {
   return {

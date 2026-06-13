@@ -82,7 +82,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Direct rooms now pass the shared `multiplayer.p2p.peerConnection` config into `RTCPeerConnection`, with a default public STUN server and central timeout/stat intervals.
 - [x] If direct setup fails, show a clear direct-connection-failed state and let the user retry or manually choose the existing server-routed mode.
   Browser P2P negotiation now times out into a visible direct-connection-failed route panel with `RETRY DIRECT` and `SERVER ROUTED` actions. The server-routed action is intentionally available during setup/failure before direct authority starts; post-direct disconnect recovery still requires the explicit reconnect/renegotiation work below.
-- [ ] Defer TURN until we measure direct connection failure rates.
+- [x] Defer TURN until we measure direct connection failure rates.
 - [x] Show whether the current match is server-routed or P2P direct.
   Normal online HUD now includes a compact route panel showing server-routed, P2P setup, direct P2P host, or direct P2P guest state.
 - [x] Measure P2P RTT and packet jitter separately from signaling/server RTT.
@@ -138,12 +138,13 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### 5. Match Lifecycle Rules
 
-- [ ] Decide what happens when reconnect grace expires: forfeit, room close, or return to waiting state.
-- [ ] Implement explicit forfeit behavior if a player leaves during a match.
+- [x] Decide what happens when reconnect grace expires: forfeit, room close, or return to waiting state.
+  Established two-human server-routed matches become a forfeit win for the remaining player when reconnect grace expires; inactive rooms convert the slot to a permanent leave and continue waiting or cleanup.
+- [x] Implement explicit forfeit behavior if a player leaves during a match.
+  Intentional `leaveRoom` during an active two-human server-routed match broadcasts a `matchEnd` event with `reason: "forfeit"`, records the result, then reports the leaving slot.
 - [x] Add rematch flow that preserves both connected slots.
   `requestRematch`, `rematchRequested`, and `rematchStarted` keep room slots intact and reset the shared simulation only after the required participants request a rematch.
 - [ ] For initial P2P rooms, require renegotiation through signaling after a disconnect.
-- [ ] Add room cleanup policy for abandoned waiting rooms.
 - [x] Add room cleanup policy for abandoned waiting rooms.
   Waiting rooms close after `WAITING_ROOM_TIMEOUT_MS`.
 - [x] Add room cleanup policy for finished matches.
@@ -152,7 +153,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Rooms close after `MAX_ROOM_LIFETIME_MS`.
 - [x] Add server-side idle timeout for clients that connect but never create/join/resume.
   Idle unaffiliated clients close after `IDLE_CLIENT_TIMEOUT_MS`.
-- [ ] Decide whether score resets on reconnect after match end.
+- [x] Decide whether score resets on reconnect after match end.
+  Reconnect resumes the finished model and score; only an explicit rematch rotates the match ID and resets the score.
 
 ### 6. Server Hardening
 
@@ -217,13 +219,13 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 - [x] Keep protocol channel-aware with `reliable` and `unreliableSequenced` envelopes.
 - [x] Keep WebSocket server-authoritative rooms working as the existing baseline.
-- [ ] Make WebRTC P2P direct rooms the next transport implementation path for casual/private same-city play.
-  First prototype landed behind `?p2p=1`; confirmed direct rooms now pause server authority and keep the server as signaling/lifecycle infrastructure. Remaining work is failure UX, direct-path metrics, STUN configuration, and browser-level coverage.
+- [x] Make WebRTC P2P direct rooms the next transport implementation path for casual/private same-city play.
+  The direct-room path landed behind `?p2p=1`, pauses server authority after direct readiness, exposes failure UX and metrics, uses STUN config, and has browser-level coverage.
 - [ ] Add a thin transport adapter interface around the current browser WebSocket implementation if it starts leaking into game code.
-- [ ] Prototype WebRTC DataChannels before WebTransport because same-city direct routing is now a product goal.
-- [ ] Use reliable ordered DataChannels for authoritative events and unreliable/sequenced DataChannels for paddle/input samples.
-- [ ] Preserve a later WebTransport path for server-authoritative datagrams if P2P is not usable for ranked.
-- [ ] Do not build automatic transport fallback yet; direct P2P failure should produce a clear retry/manual-server-mode choice.
+- [x] Prototype WebRTC DataChannels before WebTransport because same-city direct routing is now a product goal.
+- [x] Use reliable ordered DataChannels for authoritative events and unreliable/sequenced DataChannels for paddle/input samples.
+- [x] Preserve a later WebTransport path for server-authoritative datagrams if P2P is not usable for ranked.
+- [x] Do not build automatic transport fallback yet; direct P2P failure should produce a clear retry/manual-server-mode choice.
 
 ### 10. Ranked Foundation
 
@@ -231,8 +233,9 @@ Progress checklist for taking multiplayer from the current playable prototype to
   The server assigns each WebSocket connection an anonymous `anon_*` session ID in `hello`.
 - [ ] Add matchmaking queue after lobby-code play is solid.
 - [x] Add persistent match result recording.
-  Match-end summaries append to `MATCH_RESULTS_PATH` as JSONL with match ID, score, mode, winner, and audit summary.
-- [ ] Add ranked scoring rules, including whether matches require win-by-2.
+  Match-end summaries append to `MATCH_RESULTS_PATH` as JSONL with match ID, score, mode, end reason, winner, and audit summary.
+- [x] Add ranked scoring rules, including whether matches require win-by-2.
+  `src/game/matchRules.ts` owns first-to/win-by logic, casual defaults remain first-to-7 win-by-1, and `gameplay.match.rankedWinBy` records the future ranked win-by-2 setting.
 - [x] Add server-authoritative match IDs.
   Rooms receive `match_*` IDs from the server, and rematches rotate to a new match ID.
 - [ ] Add reconnect rules specific to ranked.
@@ -242,18 +245,18 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### Milestone A: Feel Tuning
 
-- [ ] Network debug overlay exists.
+- [x] Network debug overlay exists.
 - [ ] Solo online bot mode is comfortable enough for repeated manual testing.
 - [ ] Local online paddle response feels close to local practice.
-- [ ] Correction sizes are visible and usually small.
+- [x] Correction sizes are visible and usually small.
 - [ ] Remaining roughness is categorized with evidence.
 
 ### Milestone B: P2P Direct Room Prototype
 
-- [ ] Signaling messages exist.
-- [ ] Two browsers can negotiate a WebRTC connection.
-- [ ] Reliable and unreliable DataChannels open.
-- [ ] A host-authoritative direct room can serve, rally, score, and rematch.
+- [x] Signaling messages exist.
+- [x] Two browsers can negotiate a WebRTC connection.
+- [x] Reliable and unreliable DataChannels open.
+- [x] A host-authoritative direct room can serve, rally, score, and rematch.
 - [x] Debug overlay shows server RTT and P2P RTT separately.
 - [x] P2P negotiation failure shows a clear retry/manual-server-mode state.
 
@@ -271,9 +274,9 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] In-game online menu exists.
 - [x] Invite link flow is usable.
 - [x] Direct/P2P room flow is usable.
-- [ ] Reconnect/opponent-left states are understandable.
+- [x] Reconnect/opponent-left states are understandable.
 - [ ] Raw dev-server testing is replaced by WSS deployment.
-- [ ] Server has basic logs, limits, health, and process supervision.
+- [x] Server has basic logs, limits, health, and process supervision.
 
 ### Milestone E: Ranked-Ready Direction
 

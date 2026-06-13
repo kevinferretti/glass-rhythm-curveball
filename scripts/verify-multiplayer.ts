@@ -598,6 +598,20 @@ try {
   );
 
   resumedSecond.send("reliable", { type: "leaveRoom" });
+  const forfeitEvents = await first.waitFor(
+    (message) =>
+      message.type === "events" &&
+      message.roomCode === created.roomCode &&
+      message.events.some((event) => event.type === "matchEnd" && event.winner === 0 && event.reason === "forfeit"),
+    "intentional leave forfeit",
+  );
+  if (
+    forfeitEvents.type !== "events" ||
+    forfeitEvents.model.state.winner !== "MATCH WON" ||
+    !forfeitEvents.model.state.serving
+  ) {
+    throw new Error(`Intentional leave did not end the active match by forfeit: ${JSON.stringify(forfeitEvents)}`);
+  }
   await first.waitFor(
     (message) => message.type === "playerLeft" && message.playerIndex === 1,
     "intentional leave",
