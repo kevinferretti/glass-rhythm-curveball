@@ -28,6 +28,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Deterministic simulation verification.
 - [x] Balance harness for bot-vs-bot and perfect-tracking probes.
 - [x] Room-scoped WebRTC signaling relay for future P2P casual rooms.
+- [x] Browser PeerConnection adapter for reliable and unreliable DataChannels.
 
 ## Known Issues From Manual Testing
 
@@ -64,7 +65,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   `npm run verify:multiplayer` still exercises create, join, authoritative serve, validation, reconnect, and solo bot rooms after adding signaling.
 - [x] Add signaling messages to the room server for WebRTC offer, answer, ICE candidates, and peer-ready state.
   The shared protocol now has a reliable `p2pSignal` payload. The room server validates and relays offer, answer, ICE candidate, and peer-ready signals between connected human slots, while bot rooms return `p2p_unavailable`.
-- [ ] Add a browser `PeerConnection` adapter that creates two data channels: reliable ordered events and unreliable/sequenced paddle/input samples.
+- [x] Add a browser `PeerConnection` adapter that creates two data channels: reliable ordered events and unreliable/sequenced paddle/input samples.
+  `src/multiplayer/PeerConnectionAdapter.ts` creates an ordered `reliable` channel and an unordered, no-retransmit `unreliableSequenced` channel, emits/accepts signaling payloads, reports peer-ready state, and routes protocol envelopes. `npm run verify:p2p` covers the adapter with fake browser primitives.
 - [ ] Start with a host-authoritative P2P room so we can reuse the current prediction, event, snapshot, and reconciliation model quickly.
 - [ ] Add a `?p2p=1` or explicit UI option for direct casual rooms.
 - [ ] Use the server only for room setup/signaling in P2P rooms after both peers connect.
@@ -235,6 +237,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 npm run build
 npm run verify:simulation
 npm run verify:balance
+npm run verify:p2p
 npm run verify:multiplayer
 ```
 

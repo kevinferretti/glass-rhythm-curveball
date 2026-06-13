@@ -1,0 +1,271 @@
+import {
+  PeerConnectionAdapter,
+  peerDataChannelOptions,
+  type PeerConnectionStatus,
+} from "../src/multiplayer/PeerConnectionAdapter";
+import { makeEnvelope, type NetworkEnvelope, type P2PSignal, type TransportChannel } from "../src/multiplayer/protocol";
+
+type Listener = (event?: unknown) => void;
+
+class FakeDataChannel {
+  readonly label: string;
+  readonly ordered: boolean;
+  readonly maxRetransmits: number | null;
+  readyState = "connecting";
+  peer?: FakeDataChannel;
+  readonly sent: string[] = [];
+  private readonly listeners = new Map<string, Listener[]>();
+
+  constructor(label: string, options: RTCDataChannelInit = {}) {
+    this.label = label;
+    this.ordered = options.ordered ?? true;
+    this.maxRetransmits = options.maxRetransmits ?? null;
+  }
+
+  addEventListener(type: string, listener: Listener) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  send(data: string) {
+    if (this.readyState !== "open") throw new Error(`Cannot send on ${this.label} while ${this.readyState}.`);
+    this.sent.push(data);
+    this.peer?.dispatch("message", { data });
+  }
+
+  open() {
+    this.readyState = "open";
+    this.dispatch("open", {});
+  }
+
+  close() {
+    this.readyState = "closed";
+    this.dispatch("close", {});
+  }
+
+  link(peer: FakeDataChannel) {
+    this.peer = peer;
+    peer.peer = this;
+  }
+
+  dispatch(type: string, event: unknown) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+class FakePeerConnection {
+  connectionState: PeerConnectionStatus = "new";
+  localDescription: RTCSessionDescriptionInit | null = null;
+  remoteDescription: RTCSessionDescriptionInit | null = null;
+  readonly createdChannels: Array<{ label: string; options: RTCDataChannelInit; channel: FakeDataChannel }> = [];
+  readonly iceCandidates: RTCIceCandidateInit[] = [];
+  private readonly listeners = new Map<string, Listener[]>();
+
+  constructor(private readonly name: string) {}
+
+  addEventListener(type: string, listener: Listener) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  createDataChannel(label: string, options: RTCDataChannelInit = {}) {
+    const channel = new FakeDataChannel(label, options);
+    this.createdChannels.push({ label, options, channel });
+    return channel as unknown as RTCDataChannel;
+  }
+
+  async createOffer() {
+    return { type: "offer", sdp: `v=0\r\no=${this.name}-offer 1 1 IN IP4 127.0.0.1` } satisfies RTCSessionDescriptionInit;
+  }
+
+  async createAnswer() {
+    return { type: "answer", sdp: `v=0\r\no=${this.name}-answer 1 1 IN IP4 127.0.0.1` } satisfies RTCSessionDescriptionInit;
+  }
+
+  async setLocalDescription(description: RTCSessionDescriptionInit) {
+    this.localDescription = description;
+  }
+
+  async setRemoteDescription(description: RTCSessionDescriptionInit) {
+    this.remoteDescription = description;
+  }
+
+  async addIceCandidate(candidate: RTCIceCandidateInit) {
+    this.iceCandidates.push(candidate);
+  }
+
+  close() {
+    this.connectionState = "closed";
+    this.dispatch("connectionstatechange", {});
+  }
+
+  receiveDataChannel(channel: FakeDataChannel) {
+    this.dispatch("datachannel", { channel });
+  }
+
+  emitIceCandidate(candidate: RTCIceCandidateInit) {
+    this.dispatch("icecandidate", {
+      candidate: {
+        toJSON: () => candidate,
+      },
+    });
+  }
+
+  dispatch(type: string, event: unknown) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function assertChannelOptions(fakePeer: FakePeerConnection) {
+  const reliable = fakePeer.createdChannels.find((channel) => channel.label === "reliable");
+  const unreliable = fakePeer.createdChannels.find((channel) => channel.label === "unreliableSequenced");
+
+  assert(reliable, "Offerer did not create the reliable data channel.");
+  assert(unreliable, "Offerer did not create the unreliable/sequenced data channel.");
+  assert(reliable.options.ordered === peerDataChannelOptions.reliable.ordered, "Reliable channel must be ordered.");
+  assert(unreliable.options.ordered === false, "Unreliable/sequenced channel must be unordered.");
+  assert(unreliable.options.maxRetransmits === 0, "Unreliable/sequenced channel must disable retransmits.");
+}
+
+async function verifyOffererChannels() {
+  const fakePeer = new FakePeerConnection("offerer");
+  const signals: P2PSignal[] = [];
+  const messages: Array<{ channel: TransportChannel; envelope: NetworkEnvelope<unknown> }> = [];
+  const opened: TransportChannel[] = [];
+
+  const adapter = new PeerConnectionAdapter({
+    role: "offerer",
+    peerConnection: fakePeer as unknown as RTCPeerConnection,
+    onSignal: (signal) => signals.push(signal),
+    onMessage: (channel, envelope) => messages.push({ channel, envelope }),
+    onChannelOpen: (channel) => opened.push(channel),
+  });
+
+  assertChannelOptions(fakePeer);
+
+  const reliable = fakePeer.createdChannels.find((channel) => channel.label === "reliable")?.channel;
+  const unreliable = fakePeer.createdChannels.find((channel) => channel.label === "unreliableSequenced")?.channel;
+  assert(reliable && unreliable, "Offerer channels were not available for verification.");
+
+  const remoteReliable = new FakeDataChannel("reliable");
+  const remoteUnreliable = new FakeDataChannel("unreliableSequenced", { ordered: false, maxRetransmits: 0 });
+  reliable.link(remoteReliable);
+  unreliable.link(remoteUnreliable);
+
+  const remoteReliableMessages: NetworkEnvelope<unknown>[] = [];
+  remoteReliable.addEventListener("message", (event) => {
+    remoteReliableMessages.push(JSON.parse((event as MessageEvent<string>).data) as NetworkEnvelope<unknown>);
+  });
+
+  reliable.open();
+  unreliable.open();
+  remoteReliable.open();
+  remoteUnreliable.open();
+
+  assert(opened.includes("reliable") && opened.includes("unreliableSequenced"), "Adapter did not report both channel-open events.");
+  assert(signals.some((signal) => signal.kind === "peerReady" && signal.ready), "Adapter did not emit peerReady after both channels opened.");
+  assert(adapter.isLocallyReady, "Adapter did not mark local channels ready.");
+
+  adapter.sendMessage("reliable", { type: "authoritativeEvent", tick: 10 });
+  assert(remoteReliableMessages.length === 1, "Reliable data message did not reach the remote channel.");
+  assert(remoteReliableMessages[0].channel === "reliable", "Reliable data message used the wrong envelope channel.");
+
+  remoteUnreliable.send(JSON.stringify(makeEnvelope("unreliableSequenced", 7, { type: "input", tick: 7 })));
+  remoteUnreliable.send(JSON.stringify(makeEnvelope("unreliableSequenced", 6, { type: "input", tick: 6 })));
+  remoteUnreliable.send(JSON.stringify(makeEnvelope("unreliableSequenced", 8, { type: "input", tick: 8 })));
+
+  assert(messages.length === 2, `Expected stale unreliable message to be dropped, got ${messages.length} messages.`);
+  assert(messages[0].envelope.sequence === 7 && messages[1].envelope.sequence === 8, "Unreliable sequencing was not preserved.");
+}
+
+async function verifyAnswererChannels() {
+  const fakePeer = new FakePeerConnection("answerer");
+  const signals: P2PSignal[] = [];
+  const closed: TransportChannel[] = [];
+  const adapter = new PeerConnectionAdapter({
+    role: "answerer",
+    peerConnection: fakePeer as unknown as RTCPeerConnection,
+    onSignal: (signal) => signals.push(signal),
+    onChannelClose: (channel) => closed.push(channel),
+  });
+
+  assert(fakePeer.createdChannels.length === 0, "Answerer should wait for remotely-created data channels.");
+
+  const unknown = new FakeDataChannel("unexpected");
+  fakePeer.receiveDataChannel(unknown);
+  assert(unknown.readyState === "closed", "Answerer should close unexpected data channels.");
+
+  const reliable = new FakeDataChannel("reliable");
+  const unreliable = new FakeDataChannel("unreliableSequenced", { ordered: false, maxRetransmits: 0 });
+  fakePeer.receiveDataChannel(reliable);
+  fakePeer.receiveDataChannel(unreliable);
+
+  reliable.open();
+  unreliable.open();
+  assert(adapter.getDataChannelState("reliable") === "open", "Answerer did not attach the reliable channel.");
+  assert(adapter.getDataChannelState("unreliableSequenced") === "open", "Answerer did not attach the unreliable channel.");
+  assert(signals.some((signal) => signal.kind === "peerReady" && signal.ready), "Answerer did not emit peerReady after channel attach.");
+
+  reliable.close();
+  assert(closed.includes("reliable"), "Answerer did not report channel close.");
+  assert(signals.some((signal) => signal.kind === "peerReady" && !signal.ready), "Answerer did not emit peerReady false after channel close.");
+}
+
+async function verifySignaling() {
+  const offerPeer = new FakePeerConnection("host");
+  const answerPeer = new FakePeerConnection("guest");
+  const offerSignals: P2PSignal[] = [];
+  const answerSignals: P2PSignal[] = [];
+  const remoteReadiness: boolean[] = [];
+
+  const offerer = new PeerConnectionAdapter({
+    role: "offerer",
+    peerConnection: offerPeer as unknown as RTCPeerConnection,
+    onSignal: (signal) => offerSignals.push(signal),
+    onPeerReady: (ready) => remoteReadiness.push(ready),
+  });
+  const answerer = new PeerConnectionAdapter({
+    role: "answerer",
+    peerConnection: answerPeer as unknown as RTCPeerConnection,
+    onSignal: (signal) => answerSignals.push(signal),
+  });
+
+  await offerer.createOffer();
+  const offer = offerSignals.find((signal) => signal.kind === "offer");
+  assert(offer?.kind === "offer" && offer.sdp.includes("host-offer"), "Offerer did not emit an SDP offer.");
+
+  await answerer.acceptSignal(offer);
+  const answer = answerSignals.find((signal) => signal.kind === "answer");
+  assert(answer?.kind === "answer" && answer.sdp.includes("guest-answer"), "Answerer did not emit an SDP answer.");
+  assert(answerPeer.remoteDescription?.type === "offer", "Answerer did not install the remote offer.");
+
+  await offerer.acceptSignal(answer);
+  assert(offerPeer.remoteDescription?.type === "answer", "Offerer did not install the remote answer.");
+
+  offerPeer.emitIceCandidate({
+    candidate: "candidate:1 1 udp 2122260223 192.0.2.10 54400 typ host",
+    sdpMid: "0",
+    sdpMLineIndex: 0,
+    usernameFragment: "curve",
+  } as RTCIceCandidateInit);
+  const ice = offerSignals.find((signal) => signal.kind === "iceCandidate");
+  assert(ice?.kind === "iceCandidate" && ice.usernameFragment === "curve", "Adapter did not serialize ICE candidates.");
+
+  await answerer.acceptSignal(ice);
+  assert(answerPeer.iceCandidates.length === 1, "Answerer did not install the remote ICE candidate.");
+
+  await offerer.acceptSignal({ kind: "peerReady", ready: true });
+  assert(offerer.isRemoteReady && remoteReadiness[0] === true, "Adapter did not record remote peer readiness.");
+}
+
+await verifyOffererChannels();
+await verifyAnswererChannels();
+await verifySignaling();
+
+console.log("P2P PeerConnection adapter created, signaled, opened channels, routed data, and dropped stale unreliable packets.");
