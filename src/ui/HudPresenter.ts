@@ -9,6 +9,13 @@ type HudUpdateOptions = {
   localPlayer?: PlayerIndex;
   opponentLabel?: string;
   statusOverride?: string;
+  matchPoint?: boolean;
+  matchSummary?: {
+    totalHits: number;
+    longestRally: number;
+    durationSeconds: number;
+    copied: boolean;
+  };
   connectionRoute?: {
     label: string;
     detail: string;
@@ -38,11 +45,12 @@ export class HudPresenter {
     this.elements.playerScore.textContent = `${localScore}`;
     this.elements.botScore.textContent = `${remoteScore}`;
     this.elements.rallyText.textContent = localizeWinner(state.winner, localPlayer) || `RALLY ${state.rally}`;
-    this.elements.statusText.textContent = options.statusOverride ?? localizeLastScorer(state.lastScorer, localPlayer) ?? matchRuleLabel();
+    this.elements.statusText.textContent = options.statusOverride ?? (options.matchPoint ? "MATCH POINT" : localizeLastScorer(state.lastScorer, localPlayer)) ?? matchRuleLabel();
     this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
     this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);
     this.updateConnectionRoute(options.connectionRoute);
+    this.updateMatchSummary(state, localPlayer, options.matchSummary);
     this.updateScorePulse(localScore, remoteScore);
 
     if (options.serveHintOverride) {
@@ -71,6 +79,26 @@ export class HudPresenter {
 
     this.elements.routeLabel.textContent = route.label;
     this.elements.routeDetail.textContent = route.detail || "CONNECTED";
+  }
+
+  private updateMatchSummary(state: GameState, localPlayer: PlayerIndex, summary: HudUpdateOptions["matchSummary"]) {
+    const visible = Boolean(state.winner && summary);
+    this.elements.matchPanel.classList.toggle("is-hidden", !visible);
+
+    if (!visible || !summary) {
+      this.elements.matchPanelKicker.textContent = "";
+      this.elements.matchPanelTitle.textContent = "";
+      this.elements.matchPanelStats.textContent = "";
+      this.elements.copyResultButton.textContent = "COPY RESULT";
+      return;
+    }
+
+    const localScore = localPlayer === 0 ? state.playerScore : state.botScore;
+    const remoteScore = localPlayer === 0 ? state.botScore : state.playerScore;
+    this.elements.matchPanelKicker.textContent = localizeWinner(state.winner, localPlayer);
+    this.elements.matchPanelTitle.textContent = `${localScore}-${remoteScore}`;
+    this.elements.matchPanelStats.textContent = `${summary.totalHits} HITS · LONGEST ${summary.longestRally} · ${formatDuration(summary.durationSeconds)}`;
+    this.elements.copyResultButton.textContent = summary.copied ? "COPIED" : "COPY RESULT";
   }
 
   private updateScorePulse(localScore: number, remoteScore: number) {
@@ -113,4 +141,11 @@ function localizeLastScorer(lastScorer: string, localPlayer: PlayerIndex) {
   if (lastScorer === "YOU SCORED") return "OPP SCORED";
   if (lastScorer === "BOT SCORED") return "YOU SCORED";
   return lastScorer;
+}
+
+function formatDuration(seconds: number) {
+  const safeSeconds = Math.max(Math.floor(seconds), 0);
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds % 60;
+  return `${minutes}:${remainder.toString().padStart(2, "0")}`;
 }

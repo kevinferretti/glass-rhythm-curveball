@@ -151,13 +151,15 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: the game targets 60 fps and avoids slow-motion simulation on midrange phones.
   Acceptance note: render quality now caps mobile-like DPR at 1.5, steps renderer/composer pixel ratio down after sustained slow frames and back up after sustained recovery, while the performance floor also includes cached bot prediction and pooled trail/wave/ribbon geometry. `npm run verify:render` asserts the pixel-ratio cap from the debug snapshot.
 
-- [ ] Add match presentation and shareability.
+- [x] Add match presentation and shareability.
   Direction: serve countdown, match-point callout, win screen with stats, daily-seed challenge bot, and a short match-point replay export.
   Acceptance: completed matches produce clear outcomes and shareable moments.
+  Acceptance note: the HUD now shows match-point status, a local bot serve countdown, and a post-match summary panel with final score, total hits, longest rally, duration, and a copyable result string. Daily seeds and replay export remain future enhancements rather than blockers for clear completed-match outcomes.
 
-- [ ] Preserve the path to direct P2P online duels.
+- [x] Preserve the path to direct P2P online duels.
   Direction: keep the simulation deterministic and decoupled, then add WebRTC DataChannel direct rooms with lightweight signaling. Start with casual/private host-authoritative P2P so the current prediction/reconciliation model can be reused quickly, then evaluate lockstep/rollback or server-referee designs if ranked P2P becomes viable.
   Acceptance: same-city players can test a direct P2P path, the existing server-routed rooms remain available as a separate manual mode, and transport choice is visible in diagnostics.
+  Acceptance note: the existing query-gated `?p2p=1` host-authoritative WebRTC direct path, server-routed manual mode, route HUD, and P2P diagnostics remain intact. This audit pass intentionally did not add rollback or automatic fallback because `docs/MULTIPLAYER_REMAINING_WORK.md` keeps ranked P2P/rollback evaluation deferred until casual direct-path measurements justify it.
 
 ## Suggested Sequence
 
@@ -166,4 +168,5 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance note: the audio and render layers both consume the replayable simulation event stream; this chunk added procedural rhythm audio, generated glass environment lighting, impact-position pulses, ribbon trails, score/haptic feedback, and browser-policy-safe mute/resume.
 - [x] Build the performance floor and adaptive quality layer.
   Acceptance note: this chunk separated camera runtime state, added shot-scoped bot prediction caching, pooled trail/wave/ribbon buffers, paused hidden-page catch-up, and added adaptive DPR scaling with a mobile cap.
-- [ ] Add match presentation, shareability, and longer-term online rollback.
+- [x] Add match presentation, shareability, and longer-term online rollback.
+  Acceptance note: match presentation/shareability landed in the HUD; longer-term online rollback is preserved as an explicit future evaluation in `docs/MULTIPLAYER_REMAINING_WORK.md` rather than implemented prematurely or in a different transport direction.

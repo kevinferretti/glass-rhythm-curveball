@@ -16,6 +16,11 @@ export type HudElements = {
   routeDetail: HTMLElement;
   retryDirectButton: HTMLButtonElement;
   serverRouteButton: HTMLButtonElement;
+  matchPanel: HTMLElement;
+  matchPanelKicker: HTMLElement;
+  matchPanelTitle: HTMLElement;
+  matchPanelStats: HTMLElement;
+  copyResultButton: HTMLButtonElement;
   serveHint: HTMLElement;
   serveHintKicker: HTMLElement;
   serveHintAction: HTMLElement;
@@ -55,6 +60,11 @@ export function getGameDom(): GameDom {
       routeDetail: requiredElement<HTMLElement>("#routeDetail"),
       retryDirectButton: requiredElement<HTMLButtonElement>("#retryDirectButton"),
       serverRouteButton: requiredElement<HTMLButtonElement>("#serverRouteButton"),
+      matchPanel: requiredElement<HTMLElement>("#matchPanel"),
+      matchPanelKicker: requiredElement<HTMLElement>("#matchPanelKicker"),
+      matchPanelTitle: requiredElement<HTMLElement>("#matchPanelTitle"),
+      matchPanelStats: requiredElement<HTMLElement>("#matchPanelStats"),
+      copyResultButton: requiredElement<HTMLButtonElement>("#copyResultButton"),
       serveHint: requiredElement<HTMLElement>("#serveHint"),
       serveHintKicker: requiredElement<HTMLElement>("#serveHint span"),
       serveHintAction: requiredElement<HTMLElement>("#serveHint strong"),
