@@ -1,9 +1,11 @@
 import "./style.css";
 
+import { arena } from "./config";
 import { installCurveballDebug } from "./debug/installCurveballDebug";
 import { getGameDom } from "./dom";
 import { GameSimulation } from "./game/GameSimulation";
 import { PointerController } from "./input/PointerController";
+import { getMultiplayerUrl, getRoomCodeFromLocation, OnlineGameClient, shouldUseOnlineMode } from "./multiplayer/OnlineGameClient";
 import { GameScene } from "./rendering/GameScene";
 import { HudPresenter } from "./ui/HudPresenter";
 
@@ -16,6 +18,24 @@ view.applySimulationEvents(simulation.resetBall());
 
 const pointer = new PointerController(view.camera);
 pointer.start();
+
+const onlineClient = shouldUseOnlineMode(window.location)
+  ? new OnlineGameClient(simulation, {
+      url: getMultiplayerUrl(window.location),
+      roomCode: getRoomCodeFromLocation(window.location),
+      onRoomCode: (roomCode) => {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("online", "1");
+        nextUrl.searchParams.set("room", roomCode);
+        window.history.replaceState(null, "", nextUrl);
+      },
+      onPlayerAssigned: (player) => {
+        view.setLocalPlayer(player);
+        pointer.setWallZ(player === 0 ? -arena.wallZ : arena.wallZ);
+      },
+    })
+  : undefined;
+onlineClient?.connect();
 
 function resize() {
   view.resize(window.innerWidth, window.innerHeight);
@@ -34,20 +54,41 @@ function frame(now: number) {
   previous = now;
   accumulator += frameDt;
 
-  while (accumulator >= fixedDt) {
-    const playerInput = pointer.consumeInput();
-    const botInput = simulation.createBotInput(tick);
-    if (simulation.state.serving && simulation.state.server === -1 && playerInput.actionPressed) {
-      botInput.actionPressed = true;
+  if (onlineClient) {
+    while (accumulator >= fixedDt) {
+      const playerInput = pointer.consumeInput();
+      onlineClient.sendInput(tick, playerInput);
+      accumulator -= fixedDt;
+      tick += 1;
     }
-    const events = simulation.updateFixed(fixedDt, [playerInput, botInput], tick);
-    view.applySimulationEvents(events);
-    accumulator -= fixedDt;
-    tick += 1;
+    view.applySimulationEvents(onlineClient.consumeEvents());
+  } else {
+    while (accumulator >= fixedDt) {
+      const playerInput = pointer.consumeInput();
+      const botInput = simulation.createBotInput(tick);
+      if (simulation.state.serving && simulation.state.server === -1 && playerInput.actionPressed) {
+        botInput.actionPressed = true;
+      }
+      const events = simulation.updateFixed(fixedDt, [playerInput, botInput], tick);
+      view.applySimulationEvents(events);
+      accumulator -= fixedDt;
+      tick += 1;
+    }
   }
 
   view.updateVisuals(frameDt, simulation, now);
-  hud.update(simulation.state, simulation.ball);
+  hud.update(
+    simulation.state,
+    simulation.ball,
+    onlineClient
+      ? {
+          localPlayer: onlineClient.localPlayer,
+          opponentLabel: onlineClient.opponentLabel,
+          statusOverride: onlineClient.statusOverride,
+          serveHintOverride: onlineClient.serveHintOverride,
+        }
+      : undefined,
+  );
   view.render();
   requestAnimationFrame(frame);
 }

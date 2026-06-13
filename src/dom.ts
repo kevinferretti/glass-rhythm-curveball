@@ -1,5 +1,7 @@
 export type HudElements = {
+  playerLabel: HTMLElement;
   playerScore: HTMLElement;
+  botLabel: HTMLElement;
   botScore: HTMLElement;
   statusText: HTMLElement;
   rallyText: HTMLElement;
@@ -27,7 +29,9 @@ export function getGameDom(): GameDom {
   return {
     canvas: requiredElement<HTMLCanvasElement>("#game"),
     hud: {
+      playerLabel: requiredElement<HTMLElement>("#playerLabel"),
       playerScore: requiredElement<HTMLElement>("#playerScore"),
+      botLabel: requiredElement<HTMLElement>("#botLabel"),
       botScore: requiredElement<HTMLElement>("#botScore"),
       statusText: requiredElement<HTMLElement>("#statusText"),
       rallyText: requiredElement<HTMLElement>("#rallyText"),

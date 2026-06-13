@@ -1,6 +1,7 @@
 import { arena, physics } from "../config";
 import {
   cloneBallSnapshot,
+  copyGameModelInto,
   createInitialGameModel,
   type GameModel,
   type PaddleState,
@@ -53,6 +54,10 @@ export class GameSimulation {
 
   get ball() {
     return this.model.ball;
+  }
+
+  applyModelSnapshot(snapshot: GameModel) {
+    copyGameModelInto(this.model, snapshot);
   }
 
   restartMatch() {

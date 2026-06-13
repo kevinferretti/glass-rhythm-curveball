@@ -33,6 +33,10 @@ export class PointerController {
     return input;
   }
 
+  setWallZ(wallZ: number) {
+    this.goalPlane.constant = -wallZ;
+  }
+
   start() {
     this.targetWindow.addEventListener("pointermove", this.handlePointerMove);
     this.targetWindow.addEventListener("pointerdown", this.handlePointerDown);

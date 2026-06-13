@@ -5,7 +5,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import { arena, cameraRig, paddles, physics } from "../config";
-import type { BallState, GameState, PaddleState, SimulationEvent, SimulationPulseColor } from "../game/state";
+import type { BallState, GameState, PaddleState, PlayerIndex, SimulationEvent, SimulationPulseColor } from "../game/state";
 import { lengthVec2, lengthVec3, type Vec3 } from "../game/vector";
 import type { Pulse, ScreenBounds } from "../types";
 import { colors } from "./colors";
@@ -66,6 +66,7 @@ export class GameScene {
   private readonly depthFrameMaterial: THREE.LineBasicMaterial;
   private readonly depthFrame: THREE.LineSegments;
   private readonly depthColor = new THREE.Color();
+  private localPlayer: PlayerIndex = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene.fog = new THREE.FogExp2("#061014", 0.045);
@@ -159,6 +160,13 @@ export class GameScene {
     this.bloomPass.setSize(width, height);
   }
 
+  setLocalPlayer(player: PlayerIndex) {
+    this.localPlayer = player;
+    cameraRig.z = this.getFramedCameraZ();
+    this.camera.position.z = cameraRig.z;
+    this.camera.lookAt(0, 0, player === 0 ? 1.6 : -1.6);
+  }
+
   render() {
     this.composer.render();
   }
@@ -198,7 +206,9 @@ export class GameScene {
     this.updatePaddleMesh(this.playerPaddle, context.player);
     this.updatePaddleMesh(this.botPaddle, context.bot);
     this.ballMesh.position.set(context.ball.pos.x, context.ball.pos.y, context.ball.pos.z);
-    const nearAmount = this.getBallNearAmount(context.ball, context.player, context.bot);
+    const localPaddle = this.getLocalPaddle(context);
+    const remotePaddle = this.getRemotePaddle(context);
+    const nearAmount = this.getBallNearAmount(context.ball, localPaddle, remotePaddle);
     this.updateReadabilityCues(nearAmount, context, now);
     const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
@@ -212,10 +222,10 @@ export class GameScene {
     this.rails.rotation.z = Math.sin(now * 0.00018) * 0.006;
     this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, 2.5 + spinAmount * 0.9, 1 - Math.exp(-2.8 * dt));
     this.farLight.intensity = THREE.MathUtils.lerp(this.farLight.intensity, 2.1 + paceAmount * 0.7, 1 - Math.exp(-2.8 * dt));
-    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, context.player.pos.x * 0.055, 1 - Math.exp(-2.5 * dt));
-    this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, context.player.pos.y * 0.055, 1 - Math.exp(-2.5 * dt));
+    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, localPaddle.pos.x * 0.055, 1 - Math.exp(-2.5 * dt));
+    this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, localPaddle.pos.y * 0.055, 1 - Math.exp(-2.5 * dt));
     this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, cameraRig.z, 1 - Math.exp(-2.5 * dt));
-    this.camera.lookAt(context.player.pos.x * 0.05, context.player.pos.y * 0.05, 1.6);
+    this.camera.lookAt(localPaddle.pos.x * 0.05, localPaddle.pos.y * 0.05, this.localPlayer === 0 ? 1.6 : -1.6);
 
     this.updateTrail(context.ball, now);
     this.updatePulses(dt);
@@ -246,7 +256,8 @@ export class GameScene {
     const halfFovTan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
     const distanceForHeight = arena.height / (2 * halfFovTan * cameraRig.targetHeightFill);
     const distanceForWidth = arena.width / (2 * halfFovTan * this.camera.aspect * cameraRig.targetWidthFill);
-    return -arena.wallZ - Math.max(distanceForHeight, distanceForWidth);
+    const side = this.localPlayer === 0 ? -1 : 1;
+    return side * (arena.wallZ + Math.max(distanceForHeight, distanceForWidth));
   }
 
   private makeRectFrame(z: number, color: THREE.ColorRepresentation, opacity = 0.38) {
@@ -445,24 +456,31 @@ export class GameScene {
   }
 
   private getBallNearAmount(ball: BallState, player: PaddleState, bot: PaddleState) {
-    return THREE.MathUtils.clamp(1 - (ball.pos.z - player.z) / (bot.z - player.z), 0, 1);
+    const depth = bot.z - player.z;
+    if (Math.abs(depth) < 0.0001) return 0;
+    return THREE.MathUtils.clamp(1 - (ball.pos.z - player.z) / depth, 0, 1);
   }
 
   private setDepthColor(nearAmount: number, target: THREE.Color) {
+    const localColor = this.localPlayer === 0 ? colors.cyan : colors.amber;
+    const remoteColor = this.localPlayer === 0 ? colors.amber : colors.cyan;
     if (nearAmount < 0.5) {
-      target.copy(colors.amber).lerp(colors.pearl, nearAmount * 2);
+      target.copy(remoteColor).lerp(colors.pearl, nearAmount * 2);
     } else {
-      target.copy(colors.pearl).lerp(colors.cyan, (nearAmount - 0.5) * 2);
+      target.copy(colors.pearl).lerp(localColor, (nearAmount - 0.5) * 2);
     }
   }
 
   private getIncomingStrikeTiming(context: VisualContext) {
-    if (context.state.serving || context.state.winner || context.ball.vel.z >= -0.01) {
+    const localPaddle = this.getLocalPaddle(context);
+    const remotePaddle = this.getRemotePaddle(context);
+    const incoming = localPaddle.z < remotePaddle.z ? context.ball.vel.z < -0.01 : context.ball.vel.z > 0.01;
+    if (context.state.serving || context.state.winner || !incoming) {
       return 0;
     }
 
-    const distance = Math.max(context.ball.pos.z - context.player.z - context.ball.radius, 0);
-    const timeToWall = distance / Math.max(-context.ball.vel.z, 0.001);
+    const distance = Math.max(Math.abs(context.ball.pos.z - localPaddle.z) - context.ball.radius, 0);
+    const timeToWall = distance / Math.max(Math.abs(context.ball.vel.z), 0.001);
     return THREE.MathUtils.clamp(1 - timeToWall / 0.68, 0, 1);
   }
 
@@ -481,13 +499,27 @@ export class GameScene {
 
     this.trailMaterial.color.copy(this.depthColor);
 
-    const rimMaterial = this.playerPaddle.rim.material as THREE.LineBasicMaterial;
+    const localVisual = this.getLocalPaddleVisual();
+    const localColor = this.localPlayer === 0 ? colors.cyan : colors.amber;
+    const rimMaterial = localVisual.rim.material as THREE.LineBasicMaterial;
     const closePulse = timingPulse * (0.84 + Math.sin(now * 0.04) * 0.16);
-    rimMaterial.color.copy(colors.cyan).lerp(colors.pearl, closePulse);
+    rimMaterial.color.copy(localColor).lerp(colors.pearl, closePulse);
     rimMaterial.opacity = THREE.MathUtils.lerp(0.88, 1, closePulse);
-    this.playerPaddle.rim.scale.setScalar(Math.max(this.playerPaddle.rim.scale.x, 1 + closePulse * 0.1));
+    localVisual.rim.scale.setScalar(Math.max(localVisual.rim.scale.x, 1 + closePulse * 0.1));
 
-    this.playerPaddle.fill.material.opacity = Math.max(this.playerPaddle.fill.material.opacity, 0.28 + closePulse * 0.2);
+    localVisual.fill.material.opacity = Math.max(localVisual.fill.material.opacity, 0.28 + closePulse * 0.2);
+  }
+
+  private getLocalPaddle(context: VisualContext) {
+    return this.localPlayer === 0 ? context.player : context.bot;
+  }
+
+  private getRemotePaddle(context: VisualContext) {
+    return this.localPlayer === 0 ? context.bot : context.player;
+  }
+
+  private getLocalPaddleVisual() {
+    return this.localPlayer === 0 ? this.playerPaddle : this.botPaddle;
   }
 
   private screenBoundsFor(points: THREE.Vector3[]): ScreenBounds {

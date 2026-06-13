@@ -1,5 +1,5 @@
 import { arena, paddles } from "../config";
-import { cloneVec2, cloneVec3, vec2, vec3, type Vec2, type Vec3 } from "./vector";
+import { cloneVec2, cloneVec3, copyVec2, copyVec3, vec2, vec3, type Vec2, type Vec3 } from "./vector";
 
 export type ServerDirection = 1 | -1;
 export type PlayerIndex = 0 | 1;
@@ -132,6 +132,26 @@ export function cloneGameModel(model: GameModel): GameModel {
   };
 }
 
+export function copyGameModelInto(target: GameModel, source: GameModel) {
+  target.state.playerScore = source.state.playerScore;
+  target.state.botScore = source.state.botScore;
+  target.state.rally = source.state.rally;
+  target.state.serving = source.state.serving;
+  target.state.server = source.state.server;
+  target.state.winner = source.state.winner;
+  target.state.lastScorer = source.state.lastScorer;
+
+  copyPaddleStateInto(target.player, source.player);
+  copyPaddleStateInto(target.bot, source.bot);
+
+  target.ball.radius = source.ball.radius;
+  copyVec3(target.ball.pos, source.ball.pos);
+  copyVec3(target.ball.vel, source.ball.vel);
+  copyVec2(target.ball.spin, source.ball.spin);
+  target.ball.spinAge = source.ball.spinAge;
+  target.ball.baseSpeed = source.ball.baseSpeed;
+}
+
 function clonePaddleState(paddle: PaddleState): PaddleState {
   return {
     pos: cloneVec2(paddle.pos),
@@ -142,4 +162,14 @@ function clonePaddleState(paddle: PaddleState): PaddleState {
     size: paddle.size,
     z: paddle.z,
   };
+}
+
+function copyPaddleStateInto(target: PaddleState, source: PaddleState) {
+  copyVec2(target.pos, source.pos);
+  copyVec2(target.prev, source.prev);
+  copyVec2(target.vel, source.vel);
+  copyVec2(target.recentSwipe, source.recentSwipe);
+  copyVec2(target.target, source.target);
+  target.size = source.size;
+  target.z = source.z;
 }
