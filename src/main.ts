@@ -1,6 +1,6 @@
 import "./style.css";
 
-import { arena } from "./config";
+import { arena, multiplayer } from "./config";
 import { RhythmAudio } from "./audio/RhythmAudio";
 import { installCurveballDebug } from "./debug/installCurveballDebug";
 import { getGameDom } from "./dom";
@@ -59,6 +59,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
       roomCode: getRoomCodeFromLocation(window.location),
       botOpponent: shouldUseOnlineBot(window.location),
       p2pDirect: shouldUseP2PDirectMode(window.location),
+      peerConnectionConfiguration: multiplayer.p2p.peerConnection,
       onRoomCode: (roomCode) => {
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set("online", "1");
@@ -74,6 +75,15 @@ const onlineClient = shouldUseOnlineMode(window.location)
       },
     })
   : undefined;
+dom.hud.retryDirectButton.addEventListener("click", () => {
+  onlineClient?.retryP2PDirect();
+});
+dom.hud.serverRouteButton.addEventListener("click", () => {
+  onlineClient?.useServerRoutedMode();
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.delete("p2p");
+  window.history.replaceState(null, "", nextUrl);
+});
 onlineClient?.connect();
 const networkDebugOverlay = shouldShowNetworkDebugOverlay(window.location) ? new NetworkDebugOverlay() : undefined;
 
@@ -182,6 +192,7 @@ function frame(now: number) {
           localPlayer: onlineClient.localPlayer,
           opponentLabel: onlineClient.opponentLabel,
           statusOverride: onlineClient.statusOverride,
+          connectionRoute: onlineClient.getConnectionRoute(),
           serveHintOverride: onlineClient.serveHintOverride,
         }
       : undefined,

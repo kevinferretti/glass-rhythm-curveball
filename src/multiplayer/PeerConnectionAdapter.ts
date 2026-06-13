@@ -33,7 +33,21 @@ type PeerConnectionLike = Pick<
   | "remoteDescription"
   | "setLocalDescription"
   | "setRemoteDescription"
->;
+> & {
+  getStats?: RTCPeerConnection["getStats"];
+};
+
+type CandidatePairStatsLike = {
+  type?: string;
+  currentRoundTripTime?: number;
+  nominated?: boolean;
+  selected?: boolean;
+  state?: string;
+};
+
+type StatsReportLike = {
+  forEach(callback: (entry: CandidatePairStatsLike) => void): void;
+};
 
 export type PeerConnectionAdapterOptions<TInboundMessage = unknown> = {
   role: PeerConnectionRole;
@@ -77,6 +91,27 @@ function signalToIceCandidateInit(signal: Extract<P2PSignal, { kind: "iceCandida
   } as RTCIceCandidateInit;
 }
 
+export function selectedCandidatePairRttMs(stats: StatsReportLike): number | undefined {
+  let selectedRttMs: number | undefined;
+  let fallbackRttMs: number | undefined;
+
+  stats.forEach((entry) => {
+    if (entry.type !== "candidate-pair" || typeof entry.currentRoundTripTime !== "number") return;
+
+    const rttMs = Math.round(entry.currentRoundTripTime * 1000);
+    if (entry.selected || (entry.nominated && entry.state === "succeeded")) {
+      selectedRttMs = rttMs;
+      return;
+    }
+
+    if (fallbackRttMs === undefined && entry.state === "succeeded") {
+      fallbackRttMs = rttMs;
+    }
+  });
+
+  return selectedRttMs ?? fallbackRttMs;
+}
+
 export class PeerConnectionAdapter<TInboundMessage = unknown, TOutboundMessage = unknown> {
   private readonly connection: PeerConnectionLike;
   private readonly channels = new Map<TransportChannel, RTCDataChannel>();
@@ -112,6 +147,12 @@ export class PeerConnectionAdapter<TInboundMessage = unknown, TOutboundMessage =
 
   getDataChannelState(channel: TransportChannel): PeerDataChannelState {
     return this.channels.get(channel)?.readyState ?? "missing";
+  }
+
+  async getSelectedCandidatePairRttMs() {
+    if (!this.connection.getStats) return undefined;
+    const stats = await this.connection.getStats();
+    return selectedCandidatePairRttMs(stats as unknown as StatsReportLike);
   }
 
   async createOffer() {

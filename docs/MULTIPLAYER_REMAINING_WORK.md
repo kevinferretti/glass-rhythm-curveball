@@ -31,6 +31,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Browser PeerConnection adapter for reliable and unreliable DataChannels.
 - [x] Query-gated host-authoritative WebRTC direct room prototype with player 0 as host.
 - [x] Signaling-only server mode after both P2P peers confirm direct readiness.
+- [x] Default STUN-backed P2P configuration, visible route UI, retryable direct-setup failure state, and P2P RTT/jitter diagnostics.
 
 ## Known Issues From Manual Testing
 
@@ -59,7 +60,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Ball correction now uses an adaptive 75-160 ms visual blend based on correction size, and corrections above `2.25` arena units hard-snap instead of hiding miss-sized divergence. `npm run verify:multiplayer` guards the policy against returning to the previous large threshold.
 - [x] Decide whether online practice and ranked should use identical paddle physicality.
   Online practice and future ranked human paddles intentionally share the same frozen profile: `28` max speed and `520` max acceleration. `npm run verify:multiplayer` fails if those profiles split before measured play justifies a separate ranked tuning pass.
-- [ ] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
+- [x] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
+  `?netdebug=1` now shows the existing WebSocket/server RTT beside WebRTC selected candidate-pair RTT and P2P packet jitter. Same-city public measurement still needs a manual test run.
 
 ### 2. WebRTC P2P Direct Room Prototype
 
@@ -75,13 +77,17 @@ Progress checklist for taking multiplayer from the current playable prototype to
   The direct path is intentionally query-gated while server-routed rooms remain the default.
 - [x] Use the server only for room setup/signaling in P2P rooms after both peers connect.
   P2P clients now send `p2pDirectReady` after their DataChannels are ready. The room server waits for both connected human slots, sends `p2pDirectStarted`, stops the authoritative tick loop, ignores later WebSocket gameplay input for that room, and continues to handle room lifecycle, ping, and P2P signaling. `npm run verify:multiplayer` guards that one peer alone cannot stop server authority and that signaling still relays after direct mode starts.
-- [ ] Add STUN configuration for direct same-city NAT traversal.
-- [ ] If direct setup fails, show a clear direct-connection-failed state and let the user retry or manually choose the existing server-routed mode.
+- [x] Add STUN configuration for direct same-city NAT traversal.
+  Direct rooms now pass the shared `multiplayer.p2p.peerConnection` config into `RTCPeerConnection`, with a default public STUN server and central timeout/stat intervals.
+- [x] If direct setup fails, show a clear direct-connection-failed state and let the user retry or manually choose the existing server-routed mode.
+  Browser P2P negotiation now times out into a visible direct-connection-failed route panel with `RETRY DIRECT` and `SERVER ROUTED` actions. The server-routed action is intentionally available during setup/failure before direct authority starts; post-direct disconnect recovery still requires the explicit reconnect/renegotiation work below.
 - [ ] Defer TURN until we measure direct connection failure rates.
-- [ ] Show whether the current match is server-routed or P2P direct.
-  Partial: `?netdebug=1` now shows `server-routed`, `server-signaling`, `p2p-host`, or `p2p-guest`; normal online UI still needs a user-facing route indicator.
-- [ ] Measure P2P RTT and packet jitter separately from signaling/server RTT.
-- [ ] Keep P2P casual/private for now.
+- [x] Show whether the current match is server-routed or P2P direct.
+  Normal online HUD now includes a compact route panel showing server-routed, P2P setup, direct P2P host, or direct P2P guest state.
+- [x] Measure P2P RTT and packet jitter separately from signaling/server RTT.
+  The browser samples WebRTC selected candidate-pair RTT through `getStats()` and derives P2P packet jitter from DataChannel envelope timing. The network debug overlay shows both separately from WebSocket RTT/jitter.
+- [x] Keep P2P casual/private for now.
+  Direct rooms remain opt-in behind `?p2p=1`; server-routed rooms and bot rooms remain the default.
 - [ ] After host-authoritative P2P works, evaluate whether lockstep/rollback is worth the extra complexity.
 
 ### 3. Browser-Level Multiplayer Tests
@@ -150,7 +156,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [ ] Add CORS/origin policy for production domains.
 - [ ] Add smoke-check script for public app URL plus WebSocket health.
 - [ ] Document public test URLs and expected ports.
-- [ ] Document STUN configuration and direct-connection-failed behavior.
+- [x] Document STUN configuration and direct-connection-failed behavior.
+  See the P2P prototype notes above: STUN lives in `multiplayer.p2p.peerConnection`; setup failures expose retry/server-routed actions before direct authority starts.
 
 ### 8. Abuse And Fairness
 
@@ -203,8 +210,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [ ] Two browsers can negotiate a WebRTC connection.
 - [ ] Reliable and unreliable DataChannels open.
 - [ ] A host-authoritative direct room can serve, rally, score, and rematch.
-- [ ] Debug overlay shows server RTT and P2P RTT separately.
-- [ ] P2P negotiation failure shows a clear retry/manual-server-mode state.
+- [x] Debug overlay shows server RTT and P2P RTT separately.
+- [x] P2P negotiation failure shows a clear retry/manual-server-mode state.
 
 ### Milestone C: Browser Confidence
 

@@ -52,6 +52,13 @@ export const physics = {
 export const multiplayer = {
   onlinePracticePaddle: competitiveOnlinePaddle,
   rankedPaddle: competitiveOnlinePaddle,
+  p2p: {
+    peerConnection: {
+      iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+    },
+    negotiationTimeoutMs: 8_000,
+    statsIntervalMs: 1_000,
+  },
   opponentInterpolation: {
     minDelayMs: 72,
     maxDelayMs: 150,

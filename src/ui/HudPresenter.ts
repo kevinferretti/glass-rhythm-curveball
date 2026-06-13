@@ -8,6 +8,13 @@ type HudUpdateOptions = {
   localPlayer?: PlayerIndex;
   opponentLabel?: string;
   statusOverride?: string;
+  connectionRoute?: {
+    label: string;
+    detail: string;
+    directFailure: boolean;
+    retryAvailable: boolean;
+    serverModeAvailable: boolean;
+  };
   serveHintOverride?: {
     kicker: string;
     action: string;
@@ -34,6 +41,7 @@ export class HudPresenter {
     this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
     this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);
+    this.updateConnectionRoute(options.connectionRoute);
     this.updateScorePulse(localScore, remoteScore);
 
     if (options.serveHintOverride) {
@@ -46,6 +54,22 @@ export class HudPresenter {
       this.elements.serveHintKicker.textContent = localizeLastScorer(state.lastScorer, localPlayer) ?? "MOVE THE SQUARE PADDLE";
       this.elements.serveHintAction.textContent = localPlayerServes(state.server, localPlayer) ? "CLICK TO SERVE" : "OPPONENT SERVING";
     }
+  }
+
+  private updateConnectionRoute(route: HudUpdateOptions["connectionRoute"]) {
+    this.elements.connectionPanel.classList.toggle("is-hidden", !route);
+    this.elements.connectionPanel.classList.toggle("has-direct-failure", Boolean(route?.directFailure));
+    this.elements.retryDirectButton.hidden = !route?.retryAvailable;
+    this.elements.serverRouteButton.hidden = !route?.serverModeAvailable;
+
+    if (!route) {
+      this.elements.routeLabel.textContent = "";
+      this.elements.routeDetail.textContent = "";
+      return;
+    }
+
+    this.elements.routeLabel.textContent = route.label;
+    this.elements.routeDetail.textContent = route.detail || "CONNECTED";
   }
 
   private updateScorePulse(localScore: number, remoteScore: number) {

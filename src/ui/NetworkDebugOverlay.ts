@@ -11,7 +11,9 @@ const rows: DebugRow[] = [
   { key: "route", label: "ROUTE" },
   { key: "p2p", label: "P2P" },
   { key: "rtt", label: "RTT" },
+  { key: "p2pRtt", label: "P2P RTT" },
   { key: "rttJitter", label: "RTT JITTER" },
+  { key: "p2pJitter", label: "P2P JITTER" },
   { key: "paddleJitter", label: "PADDLE JITTER" },
   { key: "interpolation", label: "INTERP DELAY" },
   { key: "predictedTick", label: "PREDICTED TICK" },
@@ -65,9 +67,11 @@ export class NetworkDebugOverlay {
     this.set("status", snapshot.ready ? "READY" : snapshot.status || (snapshot.connected ? "CONNECTED" : "DISCONNECTED"));
     this.set("room", snapshot.roomCode || "-");
     this.set("route", snapshot.transportRoute);
-    this.set("p2p", snapshot.p2pStatus);
+    this.set("p2p", snapshot.p2pFailure ? `${snapshot.p2pStatus} / FAILED` : snapshot.p2pStatus);
     this.set("rtt", `${snapshot.rttMs} ms`);
+    this.set("p2pRtt", snapshot.p2pRttMs ? `${snapshot.p2pRttMs} ms` : "-");
     this.set("rttJitter", `${snapshot.rttJitterMs} ms`);
+    this.set("p2pJitter", snapshot.p2pPacketJitterMs ? `${snapshot.p2pPacketJitterMs} ms` : "-");
     this.set("paddleJitter", `${snapshot.paddleJitterMs} ms`);
     this.set("interpolation", `${snapshot.interpolationDelayMs} ms / ${snapshot.interpolationDelayTicks} ticks`);
     this.set("predictedTick", `${snapshot.predictedTick}`);

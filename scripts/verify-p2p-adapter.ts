@@ -1,6 +1,7 @@
 import {
   PeerConnectionAdapter,
   peerDataChannelOptions,
+  selectedCandidatePairRttMs,
   type PeerConnectionStatus,
 } from "../src/multiplayer/PeerConnectionAdapter";
 import { GameSimulation } from "../src/game/GameSimulation";
@@ -71,6 +72,17 @@ class FakePeerConnection {
   remoteDescription: RTCSessionDescriptionInit | null = null;
   readonly createdChannels: Array<{ label: string; options: RTCDataChannelInit; channel: FakeDataChannel }> = [];
   readonly iceCandidates: RTCIceCandidateInit[] = [];
+  readonly stats = new Map<string, unknown>([
+    [
+      "selected-pair",
+      {
+        type: "candidate-pair",
+        state: "succeeded",
+        selected: true,
+        currentRoundTripTime: 0.027,
+      },
+    ],
+  ]);
   private readonly listeners = new Map<string, Listener[]>();
 
   constructor(private readonly name: string) {}
@@ -103,6 +115,10 @@ class FakePeerConnection {
 
   async addIceCandidate(candidate: RTCIceCandidateInit) {
     this.iceCandidates.push(candidate);
+  }
+
+  async getStats() {
+    return this.stats;
   }
 
   close() {
@@ -273,6 +289,10 @@ async function verifySignaling() {
 
   await offerer.acceptSignal({ kind: "peerReady", ready: true });
   assert(offerer.isRemoteReady && remoteReadiness[0] === true, "Adapter did not record remote peer readiness.");
+
+  const rttMs = await offerer.getSelectedCandidatePairRttMs();
+  assert(rttMs === 27, `Adapter did not expose selected candidate-pair RTT: ${rttMs}`);
+  assert(selectedCandidatePairRttMs(offerPeer.stats) === 27, "Candidate-pair RTT helper did not read selected stats.");
 }
 
 function verifyHostAuthoritativeRoom() {

@@ -18,6 +18,7 @@ import {
   networkTickRate,
   paddleSampleRate,
   protocolVersion,
+  snapshotRate,
   type ClientMessage,
   type NetworkEnvelope,
   type NetworkPaddleSample,
@@ -63,6 +64,9 @@ export type NetworkDebugSnapshot = {
   localPlayer: PlayerIndex;
   transportRoute: string;
   p2pStatus: string;
+  p2pRttMs: number;
+  p2pPacketJitterMs: number;
+  p2pFailure: boolean;
   ready: boolean;
   connected: boolean;
   status: string;
@@ -85,6 +89,14 @@ export type NetworkDebugSnapshot = {
   ignoredStaleEvents: number;
   ignoredStaleSequences: number;
   duplicatePredictedEvents: number;
+};
+
+export type ConnectionRouteSnapshot = {
+  label: string;
+  detail: string;
+  directFailure: boolean;
+  retryAvailable: boolean;
+  serverModeAvailable: boolean;
 };
 
 const fixedDt = 1 / networkTickRate;
@@ -191,6 +203,8 @@ export class OnlineGameClient {
   private lastEventTick = -1;
   private pingTimer?: number;
   private reconnectTimer?: number;
+  private p2pNegotiationTimer?: number;
+  private p2pStatsTimer?: number;
   private pingId = 1;
   private readonly queuedEvents: SimulationEvent[] = [];
   private readonly localInputHistory = new Map<number, PlayerInput>();
@@ -206,6 +220,8 @@ export class OnlineGameClient {
   private playingBot = false;
   private players: RoomPlayer[] = [];
   private p2pDirectActive = false;
+  private p2pDirectDisabled = false;
+  private p2pFailure = false;
   private p2pOfferStarted = false;
   private p2pStatus = "OFF";
   private reconnectToken = "";
@@ -218,8 +234,12 @@ export class OnlineGameClient {
   private hasClockSync = false;
   private rttMs = 80;
   private rttJitterMs = 0;
+  private p2pRttMs = 0;
+  private p2pPacketJitterMs = 0;
   private paddleJitterMs = 0;
   private previousRttMs?: number;
+  private previousP2PArrivalMs?: number;
+  private previousP2PSentAt?: number;
   private previousPaddleArrivalMs?: number;
   private lastCorrectionDistance = 0;
   private maxCorrectionDistance = 0;
@@ -269,6 +289,9 @@ export class OnlineGameClient {
       localPlayer: this.assignedPlayer,
       transportRoute: this.transportRoute(),
       p2pStatus: this.p2pStatus,
+      p2pRttMs: Math.round(this.p2pRttMs),
+      p2pPacketJitterMs: Math.round(this.p2pPacketJitterMs),
+      p2pFailure: this.p2pFailure,
       ready: this.ready,
       connected: this.connected,
       status: this.status,
@@ -291,6 +314,32 @@ export class OnlineGameClient {
       ignoredStaleEvents: this.ignoredStaleEvents,
       ignoredStaleSequences: this.ignoredStaleSequences,
       duplicatePredictedEvents: this.duplicatePredictedEvents,
+    };
+  }
+
+  getConnectionRoute(): ConnectionRouteSnapshot {
+    const route = this.transportRoute();
+    const directRequested = this.options.p2pDirect && !this.playingBot && !this.p2pDirectDisabled;
+    const label =
+      route === "p2p-host"
+        ? "DIRECT P2P HOST"
+        : route === "p2p-guest"
+          ? "DIRECT P2P GUEST"
+          : route === "server-signaling"
+            ? "P2P SETUP"
+            : "SERVER ROUTED";
+    const detail = this.p2pFailure
+      ? "DIRECT CONNECTION FAILED"
+      : directRequested
+        ? this.p2pStatus
+        : this.status || (this.connected ? "CONNECTED" : "CONNECTING");
+
+    return {
+      label,
+      detail,
+      directFailure: this.p2pFailure,
+      retryAvailable: Boolean(this.options.p2pDirect && !this.playingBot && this.p2pFailure),
+      serverModeAvailable: Boolean(this.options.p2pDirect && !this.playingBot && !this.p2pDirectActive && (this.p2pFailure || directRequested)),
     };
   }
 
@@ -359,6 +408,28 @@ export class OnlineGameClient {
       if (this.socket !== socket) return;
       this.status = "CONNECTION ERROR";
     });
+  }
+
+  retryP2PDirect() {
+    if (!this.options.p2pDirect || this.playingBot) return;
+    this.p2pDirectDisabled = false;
+    this.p2pFailure = false;
+    this.closePeerConnection("RETRYING DIRECT");
+    this.p2pStatus = "RETRYING";
+    if (this.roomCode) {
+      this.ensurePeerConnection();
+    }
+    if (this.ready) {
+      this.startPeerNegotiation();
+    }
+  }
+
+  useServerRoutedMode() {
+    if (this.p2pDirectActive) return;
+    this.p2pDirectDisabled = true;
+    this.p2pFailure = false;
+    this.closePeerConnection("OFF");
+    this.p2pStatus = "OFF";
   }
 
   updateFixed(dt: number, input: PlayerInput) {
@@ -603,7 +674,7 @@ export class OnlineGameClient {
   }
 
   private ensurePeerConnection() {
-    if (!this.options.p2pDirect || this.playingBot) return false;
+    if (!this.options.p2pDirect || this.playingBot || this.p2pDirectDisabled || this.p2pFailure) return false;
     if (this.peer) return true;
     if (typeof RTCPeerConnection === "undefined") {
       this.p2pStatus = "UNSUPPORTED";
@@ -633,12 +704,14 @@ export class OnlineGameClient {
         this.recordPeerError(error);
       },
     });
+    this.startP2PStats();
     return true;
   }
 
   private startPeerNegotiation() {
     if (!this.ensurePeerConnection() || !this.peer || this.p2pDirectActive) return;
     this.p2pStatus = "NEGOTIATING";
+    this.startP2PNegotiationTimeout();
     if (this.assignedPlayer !== 0 || this.p2pOfferStarted) return;
 
     this.p2pOfferStarted = true;
@@ -665,6 +738,8 @@ export class OnlineGameClient {
 
     this.p2pDirectActive = true;
     this.p2pStatus = "DIRECT";
+    this.p2pFailure = false;
+    this.clearP2PNegotiationTimeout();
     this.send("reliable", { type: "p2pDirectReady", ready: true });
     this.localInputHistory.clear();
     this.predictedEventsByTick.clear();
@@ -694,6 +769,10 @@ export class OnlineGameClient {
   }
 
   private handlePeerEnvelope(channel: TransportChannel, envelope: NetworkEnvelope<ClientMessage | ServerMessage>) {
+    if (channel === "unreliableSequenced") {
+      this.observeP2PPacketArrival(envelope);
+    }
+
     if (this.assignedPlayer === 0 && this.p2pHostRoom) {
       const message = envelope.message as ClientMessage;
       this.p2pHostRoom.receiveMessage(message);
@@ -715,8 +794,12 @@ export class OnlineGameClient {
 
   private recordPeerStatus(status: PeerConnectionStatus) {
     if (!this.peer) return;
-    if (status === "failed" || status === "closed") {
-      this.closePeerConnection(status === "failed" ? "FAILED" : "CLOSED");
+    if (status === "failed") {
+      this.failP2PNegotiation("DIRECT CONNECTION FAILED");
+      return;
+    }
+    if (status === "closed") {
+      this.closePeerConnection("CLOSED");
       return;
     }
     if (status === "disconnected" && this.p2pDirectActive) {
@@ -731,15 +814,19 @@ export class OnlineGameClient {
   }
 
   private recordPeerError(error: Error) {
-    this.p2pStatus = error.message.toUpperCase();
     if (this.p2pDirectActive) {
+      this.p2pStatus = error.message.toUpperCase();
       this.ready = false;
       this.status = "DIRECT CONNECTION ERROR";
+      return;
     }
+    this.failP2PNegotiation(error.message || "DIRECT CONNECTION FAILED");
   }
 
   private closePeerConnection(status: string) {
     const peer = this.peer;
+    this.clearP2PNegotiationTimeout();
+    this.stopP2PStats();
     if (this.p2pDirectActive) {
       this.send("reliable", { type: "p2pDirectReady", ready: false });
     }
@@ -748,7 +835,52 @@ export class OnlineGameClient {
     this.p2pDirectActive = false;
     this.p2pOfferStarted = false;
     this.p2pStatus = status;
+    this.previousP2PArrivalMs = undefined;
+    this.previousP2PSentAt = undefined;
     peer?.close();
+  }
+
+  private failP2PNegotiation(status: string) {
+    if (this.p2pDirectActive) return;
+    this.p2pFailure = true;
+    this.closePeerConnection(status.toUpperCase());
+    this.p2pStatus = status.toUpperCase();
+  }
+
+  private startP2PNegotiationTimeout() {
+    if (this.p2pNegotiationTimer !== undefined) return;
+    this.p2pNegotiationTimer = window.setTimeout(() => {
+      this.p2pNegotiationTimer = undefined;
+      if (this.peer && !this.p2pDirectActive) {
+        this.failP2PNegotiation("DIRECT CONNECTION FAILED");
+      }
+    }, multiplayer.p2p.negotiationTimeoutMs);
+  }
+
+  private clearP2PNegotiationTimeout() {
+    if (this.p2pNegotiationTimer === undefined) return;
+    window.clearTimeout(this.p2pNegotiationTimer);
+    this.p2pNegotiationTimer = undefined;
+  }
+
+  private startP2PStats() {
+    this.stopP2PStats();
+    this.p2pStatsTimer = window.setInterval(() => {
+      void this.sampleP2PStats();
+    }, multiplayer.p2p.statsIntervalMs);
+    void this.sampleP2PStats();
+  }
+
+  private stopP2PStats() {
+    if (this.p2pStatsTimer === undefined) return;
+    window.clearInterval(this.p2pStatsTimer);
+    this.p2pStatsTimer = undefined;
+  }
+
+  private async sampleP2PStats() {
+    const rttMs = await this.peer?.getSelectedCandidatePairRttMs().catch(() => undefined);
+    if (rttMs === undefined) return;
+    this.p2pRttMs = this.p2pRttMs === 0 ? rttMs : this.p2pRttMs * 0.82 + rttMs * 0.18;
   }
 
   private shouldIgnoreServerAuthorityMessage(message: ServerMessage) {
@@ -766,7 +898,7 @@ export class OnlineGameClient {
     if (this.p2pDirectActive) {
       return this.assignedPlayer === 0 ? "p2p-host" : "p2p-guest";
     }
-    return this.options.p2pDirect ? "server-signaling" : "server-routed";
+    return this.options.p2pDirect && !this.p2pDirectDisabled && !this.p2pFailure ? "server-signaling" : "server-routed";
   }
 
   private initializeFromAuthoritativeModel(model: GameModel, tick: number) {
@@ -903,6 +1035,19 @@ export class OnlineGameClient {
       this.paddleJitterMs = this.paddleJitterMs === 0 ? jitterSample : this.paddleJitterMs * 0.86 + jitterSample * 0.14;
     }
     this.previousPaddleArrivalMs = now;
+  }
+
+  private observeP2PPacketArrival(envelope: NetworkEnvelope<unknown>) {
+    const now = Date.now();
+    if (this.previousP2PArrivalMs !== undefined && this.previousP2PSentAt !== undefined) {
+      const arrivalDelta = now - this.previousP2PArrivalMs;
+      const sentDelta = Math.max(envelope.sentAt - this.previousP2PSentAt, 0);
+      const expectedUpperBoundMs = Math.max(1000 / (networkTickRate / inputSendIntervalTicks), 1000 / snapshotRate);
+      const jitterSample = Math.min(Math.abs(arrivalDelta - sentDelta), expectedUpperBoundMs);
+      this.p2pPacketJitterMs = this.p2pPacketJitterMs === 0 ? jitterSample : this.p2pPacketJitterMs * 0.84 + jitterSample * 0.16;
+    }
+    this.previousP2PArrivalMs = now;
+    this.previousP2PSentAt = envelope.sentAt;
   }
 
   private interpolationDelayTicks() {

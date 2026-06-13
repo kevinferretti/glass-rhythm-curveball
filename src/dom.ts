@@ -11,6 +11,11 @@ export type HudElements = {
   spinMeter: HTMLMeterElement;
   paceMeter: HTMLMeterElement;
   audioToggle: HTMLButtonElement;
+  connectionPanel: HTMLElement;
+  routeLabel: HTMLElement;
+  routeDetail: HTMLElement;
+  retryDirectButton: HTMLButtonElement;
+  serverRouteButton: HTMLButtonElement;
   serveHint: HTMLElement;
   serveHintKicker: HTMLElement;
   serveHintAction: HTMLElement;
@@ -45,6 +50,11 @@ export function getGameDom(): GameDom {
       spinMeter: requiredElement<HTMLMeterElement>("#spinMeter"),
       paceMeter: requiredElement<HTMLMeterElement>("#paceMeter"),
       audioToggle: requiredElement<HTMLButtonElement>("#audioToggle"),
+      connectionPanel: requiredElement<HTMLElement>("#connectionPanel"),
+      routeLabel: requiredElement<HTMLElement>("#routeLabel"),
+      routeDetail: requiredElement<HTMLElement>("#routeDetail"),
+      retryDirectButton: requiredElement<HTMLButtonElement>("#retryDirectButton"),
+      serverRouteButton: requiredElement<HTMLButtonElement>("#serverRouteButton"),
       serveHint: requiredElement<HTMLElement>("#serveHint"),
       serveHintKicker: requiredElement<HTMLElement>("#serveHint span"),
       serveHintAction: requiredElement<HTMLElement>("#serveHint strong"),
