@@ -1,0 +1,535 @@
+import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { createServer as createViteServer, type ViteDevServer } from "vite";
+
+import { CurveballRoomServer } from "../server/RoomServer";
+
+type DebugSnapshot = {
+  ball: [number, number, number];
+  bot: [number, number];
+  botTarget: [number, number];
+  localPaddle: [number, number];
+  localPaddleTarget: [number, number];
+  player: [number, number];
+  serving: boolean;
+  timing?: {
+    ballTravel: number;
+  };
+  online?: {
+    roomCode: string;
+    localPlayer: 0 | 1;
+    transportRoute: string;
+    p2pStatus: string;
+    ready: boolean;
+    status: string;
+    connected: boolean;
+  };
+  pointer?: {
+    active: boolean;
+    target: [number, number];
+    wallZ: number;
+  };
+  view: {
+    localPlayer: 0 | 1;
+    cameraZ: number;
+  };
+};
+
+const browser = await chromium.launch();
+const roomServer = new CurveballRoomServer();
+let vite: ViteDevServer | undefined;
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function appUrl(baseUrl: string, wsUrl: string, params: Record<string, string | undefined> = {}) {
+  const url = new URL(baseUrl);
+  url.searchParams.set("verify", "1");
+  url.searchParams.set("online", "1");
+  url.searchParams.set("netdebug", "1");
+  url.searchParams.set("ws", wsUrl);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) url.searchParams.set(key, value);
+  }
+  return url.toString();
+}
+
+async function startVite() {
+  const server = await createViteServer({
+    server: {
+      host: "127.0.0.1",
+      port: 0,
+      strictPort: false,
+    },
+  });
+  await server.listen();
+  const address = server.httpServer?.address();
+  assert(address && typeof address === "object", "Vite did not expose a TCP address.");
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${address.port}/`,
+  };
+}
+
+async function newDebugPage(context: BrowserContext, url: string, viewport = { width: 960, height: 640 }) {
+  const page = await context.newPage({ viewport });
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => Boolean(window.__curveballDebug));
+  return page;
+}
+
+async function snapshot(page: Page) {
+  return page.evaluate(() => window.__curveballDebug?.snapshot() as DebugSnapshot);
+}
+
+async function waitForOnline(page: Page, predicate: (snapshot: DebugSnapshot) => boolean, label: string, timeout = 10_000) {
+  try {
+    await page.waitForFunction(
+      ([predicateText]) => {
+        const current = window.__curveballDebug?.snapshot() as DebugSnapshot | undefined;
+        if (!current?.online) return false;
+        return Function("snapshot", `return (${predicateText})(snapshot);`)(current);
+      },
+      [predicate.toString()],
+      { timeout },
+    );
+  } catch (error) {
+    const current = await snapshot(page).catch(() => undefined);
+    const fakePeerLog = await page.evaluate(() => (window as unknown as { __fakePeerLog?: string[] }).__fakePeerLog).catch(() => undefined);
+    const rtcName = await page.evaluate(() => window.RTCPeerConnection?.name).catch(() => undefined);
+    const hasFactory = await page
+      .evaluate(() => typeof (window as unknown as { __curveballPeerConnectionFactory?: unknown }).__curveballPeerConnectionFactory)
+      .catch(() => undefined);
+    throw new Error(
+      `${label} timed out after ${timeout}ms: ${JSON.stringify({
+        online: current?.online ?? current,
+        fakePeerLog,
+        rtcName,
+        hasFactory,
+      })}${error instanceof Error ? ` (${error.message})` : ""}`,
+    );
+  }
+  return snapshot(page);
+}
+
+async function waitForRoom(page: Page) {
+  const current = await waitForOnline(page, (state) => Boolean(state.online?.roomCode), "room code");
+  assert(current.online?.roomCode, "Browser did not receive a room code.");
+  return current.online.roomCode;
+}
+
+async function waitForReady(page: Page, label: string) {
+  return waitForOnline(page, (state) => Boolean(state.online?.ready), `${label} ready`);
+}
+
+async function dispatchPointerMove(page: Page, x: number, y: number) {
+  await page.evaluate(
+    ({ clientX, clientY }) => {
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientX,
+          clientY,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+        }),
+      );
+    },
+    { clientX: x, clientY: y },
+  );
+}
+
+async function dispatchPointerClick(page: Page, x: number, y: number) {
+  await page.evaluate(
+    ({ clientX, clientY }) => {
+      const eventInit = {
+        bubbles: true,
+        clientX,
+        clientY,
+        pointerId: 1,
+        pointerType: "mouse",
+        isPrimary: true,
+      };
+      window.dispatchEvent(new PointerEvent("pointermove", eventInit));
+      window.dispatchEvent(new PointerEvent("pointerdown", eventInit));
+      window.dispatchEvent(new PointerEvent("pointerup", eventInit));
+    },
+    { clientX: x, clientY: y },
+  );
+}
+
+async function clickServe(page: Page) {
+  await page.bringToFront();
+  const viewport = page.viewportSize() ?? { width: 960, height: 640 };
+  await dispatchPointerClick(page, viewport.width * 0.56, viewport.height * 0.5);
+}
+
+async function assertServeStarts(page: Page, label: string) {
+  const before = await snapshot(page);
+  await clickServe(page);
+  try {
+    await page.waitForFunction(
+      (minimumTravel) => {
+        const current = window.__curveballDebug?.snapshot() as DebugSnapshot | undefined;
+        return Boolean(current?.online?.ready && (!current.serving || (current.timing?.ballTravel ?? 0) >= minimumTravel));
+      },
+      (before.timing?.ballTravel ?? 0) + 0.5,
+      { timeout: 10_000 },
+    );
+  } catch (error) {
+    const current = await snapshot(page).catch(() => undefined);
+    const visibility = await page.evaluate(() => document.visibilityState).catch(() => "unknown");
+    throw new Error(
+      `${label} serve did not start: ${JSON.stringify({
+        before,
+        current,
+        visibility,
+      })}${error instanceof Error ? ` (${error.message})` : ""}`,
+    );
+  }
+  const after = await snapshot(page);
+  const travel = (after.timing?.ballTravel ?? 0) - (before.timing?.ballTravel ?? 0);
+  assert(Math.abs(after.ball[2]) > 0.45 || travel > 0.2, `${label} ball did not move after serve: ${JSON.stringify({ before, after, travel })}`);
+}
+
+async function verifyTwoBrowserCreateJoin(baseUrl: string, wsUrl: string) {
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  const host = await newDebugPage(hostContext, appUrl(baseUrl, wsUrl));
+  const roomCode = await waitForRoom(host);
+  const guest = await newDebugPage(guestContext, appUrl(baseUrl, wsUrl, { room: roomCode }));
+
+  const readyResults = await Promise.allSettled([waitForReady(host, "host"), waitForReady(guest, "guest")]);
+  if (readyResults.some((result) => result.status === "rejected")) {
+    const hostSnapshot = await snapshot(host).catch(() => undefined);
+    const guestSnapshot = await snapshot(guest).catch(() => undefined);
+    throw new Error(
+      `Two-browser room did not become ready: ${JSON.stringify({
+        host: hostSnapshot?.online,
+        guest: guestSnapshot?.online,
+        errors: readyResults.map((result) => (result.status === "rejected" ? result.reason?.message : undefined)).filter(Boolean),
+      })}`,
+    );
+  }
+  const [hostReady, guestReady] = readyResults.map((result) => (result as PromiseFulfilledResult<DebugSnapshot>).value);
+  assert(hostReady.online?.localPlayer === 0, `Host was not player 0: ${JSON.stringify(hostReady.online)}`);
+  assert(guestReady.online?.localPlayer === 1, `Guest was not player 1: ${JSON.stringify(guestReady.online)}`);
+  assert(guestReady.view.localPlayer === 1 && guestReady.view.cameraZ > 0, `Guest camera was not mirrored to the far side: ${JSON.stringify(guestReady.view)}`);
+  assert(hostReady.online.transportRoute === "server-routed", `Host route was not server-routed: ${JSON.stringify(hostReady.online)}`);
+
+  const routeLabel = await host.locator("#routeLabel").textContent();
+  assert(routeLabel === "SERVER ROUTED", `Server-routed room did not show route label: ${routeLabel}`);
+
+  const guestServeHint = await guest.locator("#serveHint strong").textContent();
+  assert(guestServeHint === "OPPONENT SERVING", `Player 2 serve hint was not mirrored: ${guestServeHint}`);
+  const guestPlayerLabel = await guest.locator("#playerLabel").textContent();
+  const guestOpponentLabel = await guest.locator("#botLabel").textContent();
+  assert(guestPlayerLabel === "YOU" && guestOpponentLabel === "OPP", `Player 2 labels were not localized: ${guestPlayerLabel}/${guestOpponentLabel}`);
+  const guestPlayerScore = await guest.locator("#playerScore").textContent();
+  const guestOpponentScore = await guest.locator("#botScore").textContent();
+  assert(guestPlayerScore === "0" && guestOpponentScore === "0", `Player 2 score labels were not readable: ${guestPlayerScore}/${guestOpponentScore}`);
+
+  const beforePointer = await snapshot(guest);
+  const viewport = guest.viewportSize() ?? { width: 960, height: 640 };
+  await guest.bringToFront();
+  await dispatchPointerMove(guest, viewport.width * 0.88, viewport.height * 0.52);
+  await guest.waitForTimeout(100);
+  const afterPointer = await snapshot(guest);
+  assert(
+    Boolean(afterPointer.pointer?.active) && Math.abs((afterPointer.pointer?.target[0] ?? 0) - (beforePointer.pointer?.target[0] ?? 0)) > 0.1,
+    `Player 2 pointer did not map onto the far wall: ${JSON.stringify({
+      before: {
+        pointer: beforePointer.pointer,
+        bot: beforePointer.bot,
+        botTarget: beforePointer.botTarget,
+        localPaddle: beforePointer.localPaddle,
+        localPaddleTarget: beforePointer.localPaddleTarget,
+      },
+      after: {
+        pointer: afterPointer.pointer,
+        bot: afterPointer.bot,
+        botTarget: afterPointer.botTarget,
+        localPaddle: afterPointer.localPaddle,
+        localPaddleTarget: afterPointer.localPaddleTarget,
+      },
+    })}`,
+  );
+  assert(afterPointer.pointer?.wallZ > 0, `Player 2 pointer wall was not mirrored to the far side: ${JSON.stringify(afterPointer.pointer)}`);
+
+  await assertServeStarts(host, "two-browser room");
+  await hostContext.close();
+  await guestContext.close();
+}
+
+async function verifySoloBotAndStaleRecovery(baseUrl: string, wsUrl: string) {
+  const context = await browser.newContext();
+  const page = await newDebugPage(context, appUrl(baseUrl, wsUrl, { bot: "1", room: "ZZZZZ" }));
+  const ready = await waitForReady(page, "bot room");
+  assert(ready.online?.roomCode && ready.online.roomCode !== "ZZZZZ", `Stale bot-room URL did not recover into a new room: ${JSON.stringify(ready.online)}`);
+  assert(ready.online.localPlayer === 0, `Bot room did not assign browser to player 0: ${JSON.stringify(ready.online)}`);
+
+  const opponentLabel = await page.locator("#botLabel").textContent();
+  assert(opponentLabel === "BOT", `Online bot room did not distinguish bot opponent: ${opponentLabel}`);
+  await assertServeStarts(page, "solo online bot room");
+  await context.close();
+}
+
+async function verifyP2PDirectOpenClose(baseUrl: string, wsUrl: string) {
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  await installOpenPeerConnection(hostContext);
+  await installOpenPeerConnection(guestContext);
+  const host = await newDebugPage(hostContext, appUrl(baseUrl, wsUrl, { p2p: "1" }));
+  const roomCode = await waitForRoom(host);
+  const guest = await newDebugPage(guestContext, appUrl(baseUrl, wsUrl, { room: roomCode, p2p: "1" }));
+
+  const hostDirect = await waitForOnline(host, (state) => state.online?.transportRoute === "p2p-host", "P2P host direct", 12_000);
+  const guestDirect = await waitForOnline(guest, (state) => state.online?.transportRoute === "p2p-guest", "P2P guest direct", 12_000);
+  assert(hostDirect.online?.p2pStatus.includes("DIRECT"), `Host did not enter direct status: ${JSON.stringify(hostDirect.online)}`);
+  assert(guestDirect.online?.p2pStatus.includes("DIRECT"), `Guest did not enter direct status: ${JSON.stringify(guestDirect.online)}`);
+
+  await guest.close();
+  const afterClose = await waitForOnline(host, (state) => state.online?.status === "OPPONENT RECONNECTING" || state.online?.p2pStatus === "PEER DISCONNECTED", "P2P close propagation", 6_000);
+  assert(afterClose.online?.transportRoute !== "p2p-host", `Host stayed in direct route after guest close: ${JSON.stringify(afterClose.online)}`);
+  await hostContext.close();
+  await guestContext.close();
+}
+
+async function installStuckPeerConnection(context: BrowserContext) {
+  await context.addInitScript({
+    content: String.raw`
+      class StuckDataChannel extends EventTarget {
+        constructor(label) {
+          super();
+          this.label = label;
+          this.readyState = "connecting";
+        }
+
+        send() {}
+
+        close() {
+          this.readyState = "closed";
+          this.dispatchEvent(new Event("close"));
+        }
+      }
+
+      class StuckPeerConnection extends EventTarget {
+        constructor() {
+          super();
+          this.connectionState = "connecting";
+          this.localDescription = null;
+          this.remoteDescription = null;
+        }
+
+        createDataChannel(label) {
+          return new StuckDataChannel(label);
+        }
+
+        async createOffer() {
+          return { type: "offer", sdp: "v=0\r\no=stuck-host 1 1 IN IP4 127.0.0.1" };
+        }
+
+        async createAnswer() {
+          return { type: "answer", sdp: "v=0\r\no=stuck-guest 1 1 IN IP4 127.0.0.1" };
+        }
+
+        async setLocalDescription(description) {
+          this.localDescription = description;
+        }
+
+        async setRemoteDescription(description) {
+          this.remoteDescription = description;
+        }
+
+        async addIceCandidate() {}
+
+        async getStats() {
+          return new Map();
+        }
+
+        close() {
+          this.connectionState = "closed";
+          this.dispatchEvent(new Event("connectionstatechange"));
+        }
+      }
+
+      window.__curveballPeerConnectionFactory = () => new StuckPeerConnection();
+    `,
+  });
+}
+
+async function installOpenPeerConnection(context: BrowserContext) {
+  await context.addInitScript({
+    content: String.raw`
+      window.__fakePeerLog = [];
+      const log = (message) => window.__fakePeerLog.push(message);
+      log("install:start");
+
+      class OpenDataChannel extends EventTarget {
+        constructor(label) {
+          super();
+          this.label = label;
+          this.readyState = "connecting";
+          log("channel:" + label + ":created");
+          window.setTimeout(() => {
+            if (this.readyState !== "connecting") return;
+            this.readyState = "open";
+            log("channel:" + label + ":open");
+            this.dispatchEvent(new Event("open"));
+          }, 20);
+        }
+
+        send() {
+          log("channel:" + this.label + ":send");
+        }
+
+        close() {
+          if (this.readyState === "closed") return;
+          this.readyState = "closed";
+          log("channel:" + this.label + ":close");
+          this.dispatchEvent(new Event("close"));
+        }
+      }
+
+      class OpenPeerConnection extends EventTarget {
+        constructor() {
+          super();
+          this.connectionState = "new";
+          this.localDescription = null;
+          this.remoteDescription = null;
+          log("pc:constructor");
+        }
+
+        createDataChannel(label) {
+          log("pc:createDataChannel:" + label);
+          const channel = new OpenDataChannel(label);
+          this.markConnected();
+          return channel;
+        }
+
+        async createOffer() {
+          log("pc:createOffer");
+          return { type: "offer", sdp: "v=0\r\no=open-host 1 1 IN IP4 127.0.0.1" };
+        }
+
+        async createAnswer() {
+          log("pc:createAnswer");
+          return { type: "answer", sdp: "v=0\r\no=open-guest 1 1 IN IP4 127.0.0.1" };
+        }
+
+        async setLocalDescription(description) {
+          log("pc:setLocal:" + description.type);
+          this.localDescription = description;
+        }
+
+        async setRemoteDescription(description) {
+          log("pc:setRemote:" + description.type);
+          this.remoteDescription = description;
+          if (description.type === "offer") {
+            this.dispatchRemoteDataChannel("reliable");
+            this.dispatchRemoteDataChannel("unreliableSequenced");
+          }
+          this.markConnected();
+        }
+
+        async addIceCandidate() {}
+
+        async getStats() {
+          log("pc:getStats");
+          return new Map([
+            [
+              "selected-pair",
+              {
+                type: "candidate-pair",
+                state: "succeeded",
+                selected: true,
+                currentRoundTripTime: 0.012,
+              },
+            ],
+          ]);
+        }
+
+        close() {
+          log("pc:close");
+          this.connectionState = "closed";
+          this.dispatchEvent(new Event("connectionstatechange"));
+        }
+
+        dispatchRemoteDataChannel(label) {
+          log("pc:datachannel:" + label);
+          const channel = new OpenDataChannel(label);
+          const event = new Event("datachannel");
+          Object.defineProperty(event, "channel", { value: channel });
+          this.dispatchEvent(event);
+        }
+
+        markConnected() {
+          if (this.connectionState === "connected") return;
+          this.connectionState = "connected";
+          log("pc:connected");
+          window.setTimeout(() => this.dispatchEvent(new Event("connectionstatechange")), 0);
+        }
+      }
+
+      window.__curveballPeerConnectionFactory = () => new OpenPeerConnection();
+      log("install:factory-set");
+    `,
+  });
+}
+
+async function verifyDirectFailureState(baseUrl: string, wsUrl: string) {
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  await installStuckPeerConnection(hostContext);
+  await installStuckPeerConnection(guestContext);
+  const host = await newDebugPage(hostContext, appUrl(baseUrl, wsUrl, { p2p: "1" }));
+  const roomCode = await waitForRoom(host);
+  await newDebugPage(guestContext, appUrl(baseUrl, wsUrl, { room: roomCode, p2p: "1" }));
+
+  const failed = await waitForOnline(host, (state) => state.online?.transportRoute === "server-routed" && state.online?.p2pStatus === "DIRECT CONNECTION FAILED", "direct failure", 12_000);
+  assert(failed.online?.ready, `Direct setup failure should leave server-routed room playable: ${JSON.stringify(failed.online)}`);
+
+  const routeDetail = await host.locator("#routeDetail").textContent();
+  const retryVisible = await host.locator("#retryDirectButton").isVisible();
+  const serverVisible = await host.locator("#serverRouteButton").isVisible();
+  assert(routeDetail === "DIRECT CONNECTION FAILED", `Direct failure route detail was not visible: ${routeDetail}`);
+  assert(retryVisible && serverVisible, "Direct failure did not expose retry and server-routed actions.");
+  await hostContext.close();
+  await guestContext.close();
+}
+
+try {
+  const { port } = await roomServer.listen({ host: "127.0.0.1", port: 0 });
+  const wsUrl = `ws://127.0.0.1:${port}/multiplayer`;
+  const viteStarted = await startVite();
+  vite = viteStarted.server;
+  const baseUrl = viteStarted.baseUrl;
+
+  await verifyTwoBrowserCreateJoin(baseUrl, wsUrl);
+  await verifySoloBotAndStaleRecovery(baseUrl, wsUrl);
+  await verifyP2PDirectOpenClose(baseUrl, wsUrl);
+  await verifyDirectFailureState(baseUrl, wsUrl);
+
+  console.log(
+    JSON.stringify(
+      {
+        appUrl: baseUrl,
+        wsUrl,
+        verified: [
+          "two-browser-create-join",
+          "solo-online-bot-stale-recovery-and-serve",
+          "player-2-camera-label-serve-hint-and-pointer-wall",
+          "p2p-direct-open-close",
+          "direct-connection-failed-ui",
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await vite?.close();
+  await roomServer.close();
+  await browser.close();
+}

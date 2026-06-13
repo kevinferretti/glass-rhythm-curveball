@@ -35,6 +35,7 @@ type OnlineGameClientOptions = {
   botOpponent?: boolean;
   p2pDirect?: boolean;
   peerConnectionConfiguration?: RTCConfiguration;
+  peerConnectionFactory?: () => RTCPeerConnection;
   onRoomCode?: (roomCode: string) => void;
   onPlayerAssigned?: (player: PlayerIndex) => void;
 };
@@ -543,7 +544,6 @@ export class OnlineGameClient {
       this.options.onRoomCode?.(message.roomCode);
       this.options.onPlayerAssigned?.(message.playerIndex);
       this.status = message.type === "roomCreated" ? "WAITING FOR OPPONENT" : "WAITING FOR MATCH";
-      this.ensurePeerConnection();
       return;
     }
 
@@ -682,9 +682,11 @@ export class OnlineGameClient {
     }
 
     this.p2pStatus = "WAITING";
+    const peerConnection = this.options.peerConnectionFactory?.();
     this.peer = new PeerConnectionAdapter<ClientMessage | ServerMessage, ClientMessage | ServerMessage>({
       role: this.assignedPlayer === 0 ? "offerer" : "answerer",
       configuration: this.options.peerConnectionConfiguration,
+      peerConnection,
       onSignal: (signal) => {
         this.send("reliable", { type: "p2pSignal", signal });
       },
@@ -715,9 +717,14 @@ export class OnlineGameClient {
     if (this.assignedPlayer !== 0 || this.p2pOfferStarted) return;
 
     this.p2pOfferStarted = true;
-    void this.peer.createOffer().catch((error) => {
-      this.recordPeerError(error instanceof Error ? error : new Error("Unable to create P2P offer."));
-    });
+    void this.peer
+      .createOffer()
+      .then(() => {
+        this.announceLocalPeerReady();
+      })
+      .catch((error) => {
+        this.recordPeerError(error instanceof Error ? error : new Error("Unable to create P2P offer."));
+      });
   }
 
   private acceptPeerSignal(signal: P2PSignal) {
@@ -726,6 +733,7 @@ export class OnlineGameClient {
     void this.peer
       .acceptSignal(signal)
       .then(() => {
+        this.announceLocalPeerReady();
         this.activatePeerRoomIfReady();
       })
       .catch((error) => {
@@ -766,6 +774,11 @@ export class OnlineGameClient {
 
     this.ready = false;
     this.status = "SYNCING DIRECT";
+  }
+
+  private announceLocalPeerReady() {
+    if (!this.peer?.isLocallyReady || this.p2pDirectActive || this.playingBot || !this.roomCode) return;
+    this.send("reliable", { type: "p2pSignal", signal: { kind: "peerReady", ready: true } });
   }
 
   private handlePeerEnvelope(channel: TransportChannel, envelope: NetworkEnvelope<ClientMessage | ServerMessage>) {

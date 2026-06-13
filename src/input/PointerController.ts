@@ -22,6 +22,14 @@ export class PointerController {
     return this.activeState;
   }
 
+  getDebugState() {
+    return {
+      active: this.activeState,
+      target: [this.target.x, this.target.y] as [number, number],
+      wallZ: -this.goalPlane.constant,
+    };
+  }
+
   consumeInput(): PlayerInput {
     const input = {
       targetX: this.target.x,

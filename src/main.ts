@@ -60,6 +60,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
       botOpponent: shouldUseOnlineBot(window.location),
       p2pDirect: shouldUseP2PDirectMode(window.location),
       peerConnectionConfiguration: multiplayer.p2p.peerConnection,
+      peerConnectionFactory: verifyMode ? window.__curveballPeerConnectionFactory : undefined,
       onRoomCode: (roomCode) => {
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set("online", "1");
@@ -92,7 +93,14 @@ function resize() {
 }
 
 window.addEventListener("resize", resize);
-installCurveballDebug(simulation, view, onlineClient, audio, () => ({ ...timingDebug }));
+installCurveballDebug(
+  simulation,
+  view,
+  onlineClient,
+  audio,
+  () => ({ ...timingDebug }),
+  () => pointer.getDebugState(),
+);
 
 let accumulator = 0;
 let previous = performance.now();

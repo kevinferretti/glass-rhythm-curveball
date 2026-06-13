@@ -92,14 +92,21 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### 3. Browser-Level Multiplayer Tests
 
-- [ ] Add Playwright coverage for two real browser clients creating and joining a room.
-- [ ] Add Playwright coverage for `?online=1&bot=1` solo bot room creation and serve.
-- [ ] Add browser coverage for P2P signaling setup.
-- [ ] Add browser coverage for P2P data channel open/close.
-- [ ] Add browser coverage for direct-connection-failed state.
-- [ ] Add browser test for player 2 mirrored camera, pointer wall, score labels, and serve hints.
+- [x] Add Playwright coverage for two real browser clients creating and joining a room.
+  `npm run verify:multiplayer:browser` starts a real room server plus Vite app and drives two isolated Chromium browser contexts through create/join/readiness.
+- [x] Add Playwright coverage for `?online=1&bot=1` solo bot room creation and serve.
+  The browser harness verifies stale bot-room URL recovery into a fresh bot room and confirms serving produces gameplay movement.
+- [x] Add browser coverage for P2P signaling setup.
+  The browser harness uses a verify-mode PeerConnection factory to deterministically exercise the app's signaling/readiness path in Chromium without depending on headless WebRTC NAT behavior.
+- [x] Add browser coverage for P2P data channel open/close.
+  The deterministic browser PeerConnection opens both `reliable` and `unreliableSequenced` DataChannels, verifies direct host/guest route activation, then closes the guest and verifies host direct mode exits.
+- [x] Add browser coverage for direct-connection-failed state.
+  The same harness injects a stuck PeerConnection, waits for the direct setup timeout, and verifies the retry plus server-routed actions are visible while the server-routed room remains playable.
+- [x] Add browser test for player 2 mirrored camera, pointer wall, score labels, and serve hints.
+  The browser harness verifies player 2 assignment, localized labels/scores, opponent-serving hint, and far-wall pointer mapping through the debug input boundary.
 - [ ] Add browser test for reconnect/resume after page reload.
-- [ ] Add browser test for stale bot-room URL recovery.
+- [x] Add browser test for stale bot-room URL recovery.
+  Covered by `npm run verify:multiplayer:browser` through `?online=1&bot=1&room=ZZZZZ` recovery into a fresh bot room.
 - [ ] Add browser test that local predicted paddle movement starts immediately after pointer movement.
 - [ ] Add browser test that authoritative snapshots do not erase local serve/hit response during the snapshot hold window.
 
@@ -215,11 +222,11 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### Milestone C: Browser Confidence
 
-- [ ] Two-browser create/join test passes.
-- [ ] Solo online bot browser test passes.
-- [ ] P2P direct room browser test passes.
+- [x] Two-browser create/join test passes.
+- [x] Solo online bot browser test passes.
+- [x] P2P direct room browser test passes.
 - [ ] Reconnect/reload browser test passes.
-- [ ] Player 2 mirror test passes.
+- [x] Player 2 mirror test passes.
 - [ ] Prediction/snapshot-hold behavior has browser coverage.
 
 ### Milestone D: Playable Public Test

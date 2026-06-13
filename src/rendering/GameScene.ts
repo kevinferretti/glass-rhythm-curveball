@@ -287,6 +287,13 @@ export class GameScene {
     this.camera.lookAt(0, 0, player === 0 ? 1.6 : -1.6);
   }
 
+  getDebugState() {
+    return {
+      localPlayer: this.localPlayer,
+      cameraZ: this.camera.position.z,
+    };
+  }
+
   render() {
     this.composer.render();
   }

@@ -1,5 +1,6 @@
 import type { RhythmAudio } from "../audio/RhythmAudio";
 import type { GameSimulation } from "../game/GameSimulation";
+import type { PointerController } from "../input/PointerController";
 import type { OnlineGameClient } from "../multiplayer/OnlineGameClient";
 import type { GameScene } from "../rendering/GameScene";
 import type { ScreenBounds } from "../types";
@@ -21,6 +22,9 @@ declare global {
         player: [number, number];
         playerTarget: [number, number];
         bot: [number, number];
+        botTarget: [number, number];
+        localPaddle: [number, number];
+        localPaddleTarget: [number, number];
         serving: boolean;
         serveBallZ: number;
         rally: number;
@@ -28,6 +32,8 @@ declare global {
         audio?: ReturnType<RhythmAudio["getDebugState"]>;
         timing?: TimingDebugState;
         online?: ReturnType<OnlineGameClient["getNetworkDebug"]>;
+        pointer?: ReturnType<PointerController["getDebugState"]>;
+        view: ReturnType<GameScene["getDebugState"]>;
         screen: {
           viewport: [number, number];
           nearGoal: ScreenBounds;
@@ -40,6 +46,7 @@ declare global {
         };
       };
     };
+    __curveballPeerConnectionFactory?: () => RTCPeerConnection;
   }
 }
 
@@ -49,15 +56,20 @@ export function installCurveballDebug(
   onlineClient?: OnlineGameClient,
   audio?: RhythmAudio,
   getTimingDebug?: () => TimingDebugState,
+  getPointerDebug?: () => ReturnType<PointerController["getDebugState"]>,
 ) {
   window.__curveballDebug = {
     snapshot: () => {
       const paddleLimit = simulation.getPaddleLimit(simulation.player);
+      const localPaddle = onlineClient?.localPlayer === 1 ? simulation.bot : simulation.player;
       return {
         ball: [simulation.ball.pos.x, simulation.ball.pos.y, simulation.ball.pos.z],
         player: [simulation.player.pos.x, simulation.player.pos.y],
         playerTarget: [simulation.player.target.x, simulation.player.target.y],
         bot: [simulation.bot.pos.x, simulation.bot.pos.y],
+        botTarget: [simulation.bot.target.x, simulation.bot.target.y],
+        localPaddle: [localPaddle.pos.x, localPaddle.pos.y],
+        localPaddleTarget: [localPaddle.target.x, localPaddle.target.y],
         serving: simulation.state.serving,
         serveBallZ: simulation.getServeBallZ(),
         rally: simulation.state.rally,
@@ -65,6 +77,8 @@ export function installCurveballDebug(
         audio: audio?.getDebugState(),
         timing: getTimingDebug?.(),
         online: onlineClient?.getNetworkDebug(),
+        pointer: getPointerDebug?.(),
+        view: view.getDebugState(),
         screen: {
           viewport: [window.innerWidth, window.innerHeight],
           nearGoal: view.nearGoalScreenBounds(simulation.player),

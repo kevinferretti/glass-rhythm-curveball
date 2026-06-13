@@ -12,6 +12,7 @@
     "verify:balance": "tsx scripts/verify-balance.ts",
     "verify:p2p": "tsx scripts/verify-p2p-adapter.ts",
     "verify:multiplayer": "tsx scripts/verify-multiplayer.ts",
+    "verify:multiplayer:browser": "tsx scripts/verify-multiplayer-browser.ts",
     "verify:render": "node scripts/verify-render.mjs"
   },
   "dependencies": {
