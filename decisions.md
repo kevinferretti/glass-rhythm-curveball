@@ -43,7 +43,7 @@
 - Use Vite, TypeScript, and Three.js for the browser-first prototype.
 - Keep physics custom while the game is still a focused paddle-ball duel.
 - Use automated Playwright verification for canvas rendering, ball movement, paddle reach, and viewport framing.
-- Online multiplayer is server-authoritative over WebSocket rooms. The protocol keeps reliable and unreliable/sequenced channels explicit so WebTransport can be added later without reshaping game code.
+- Online multiplayer currently has server-authoritative WebSocket rooms as the existing server-routed mode. The protocol keeps reliable and unreliable/sequenced channels explicit so WebRTC DataChannel direct rooms can be added for casual/private same-city play, with WebTransport still available later for server-authoritative datagrams.
 - Online feel should come from local prediction, opponent paddle interpolation, authoritative event fast-forward, and small visual correction blending rather than streaming rendered positions from the server.
 - Solo online bot rooms should use the same WebSocket/server-authoritative path as multiplayer so one person can test network feel without needing a second player.
 - Online rooms reserve disconnected player slots briefly with reconnect tokens so transient network loss does not immediately end a match.

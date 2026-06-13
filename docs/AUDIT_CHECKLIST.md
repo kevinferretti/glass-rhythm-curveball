@@ -133,9 +133,9 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Direction: serve countdown, match-point callout, win screen with stats, daily-seed challenge bot, and a short match-point replay export.
   Acceptance: completed matches produce clear outcomes and shareable moments.
 
-- [ ] Preserve the path to online rollback duels.
-  Direction: continue decoupling simulation state from rendering, then add input delay and rollback over WebRTC data channels with lightweight signaling.
-  Acceptance: online architecture remains deterministic and ready for ranked play.
+- [ ] Preserve the path to direct P2P online duels.
+  Direction: keep the simulation deterministic and decoupled, then add WebRTC DataChannel direct rooms with lightweight signaling. Start with casual/private host-authoritative P2P so the current prediction/reconciliation model can be reused quickly, then evaluate lockstep/rollback or server-referee designs if ranked P2P becomes viable.
+  Acceptance: same-city players can test a direct P2P path, the existing server-routed rooms remain available as a separate manual mode, and transport choice is visible in diagnostics.
 
 ## Suggested Sequence
 

@@ -1,0 +1,237 @@
+# Multiplayer Remaining Work
+
+Progress checklist for taking multiplayer from the current playable prototype to a production-ready ranked foundation.
+
+## Current Baseline
+
+- [x] Headless shared simulation with plain-data game state.
+- [x] Fixed-tick `PlayerInput` path for local player, bot, browser prediction, and server authority.
+- [x] Replayable simulation events instead of render callbacks.
+- [x] Server-authoritative WebSocket rooms.
+- [x] Short lobby codes for create/join.
+- [x] Canonical simulation with player 2 localized in browser camera/HUD/input boundaries.
+- [x] Reliable authoritative events for serve, hit, score, reset, and match end.
+- [x] Paddle-only samples at 30 Hz.
+- [x] Full snapshots at 15 Hz for drift recovery.
+- [x] Browser local prediction.
+- [x] Opponent interpolation buffer.
+- [x] Ping/pong clock sync.
+- [x] Authoritative event fast-forward reconciliation.
+- [x] Ball correction blending.
+- [x] Duplicate predicted-event suppression.
+- [x] Snapshot hold after local serve/hit prediction.
+- [x] Reconnect tokens and short resumable room slots.
+- [x] Server-side input target clamping.
+- [x] Shared paddle movement physicality and online validation caps.
+- [x] Solo online bot rooms with `?online=1&bot=1`.
+- [x] Protocol-level multiplayer verification.
+- [x] Deterministic simulation verification.
+- [x] Balance harness for bot-vs-bot and perfect-tracking probes.
+
+## Known Issues From Manual Testing
+
+- [x] Local online paddle initially felt slow to start moving.
+  Fixed by moving online control toward high validation caps and shared paddle physicality instead of a low `24` speed cap.
+- [ ] Re-test local paddle feel over the public VPS after the latest cap/physicality changes.
+- [ ] Record whether remaining roughness is local paddle feel, opponent paddle jitter, ball correction, missed hit feel, room flow, or server deployment instability.
+- [ ] Add in-game or debug-panel visibility for the existing network metrics so manual testers do not need the browser console.
+- [ ] Measure whether same-city players get materially better direct-path latency than the VPS path.
+
+## Recommended Order
+
+### 1. Network Feel And Diagnostics
+
+- [ ] Add a lightweight network debug overlay gated by a query param such as `?netdebug=1`.
+- [ ] Show RTT, RTT jitter, paddle sample jitter, interpolation delay, predicted tick, remote sample count, correction distance, reconnect attempts, and room code.
+- [ ] Log or surface ball correction magnitude when authoritative events/snapshots reconcile.
+- [ ] Add counters for held snapshots, ignored stale packets, and duplicate predicted event suppression.
+- [ ] Add a simple manual test script for solo bot mode: open URL, serve, move aggressively, observe debug values, note feel.
+- [ ] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
+- [ ] Tune opponent interpolation delay bounds after local control feels right.
+- [ ] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
+- [ ] Decide whether online practice and ranked should use identical paddle physicality.
+- [ ] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
+
+### 2. WebRTC P2P Direct Room Prototype
+
+- [ ] Keep the existing WebSocket server-authoritative mode working because it already exists and is useful for bot rooms and comparison testing.
+- [ ] Add signaling messages to the room server for WebRTC offer, answer, ICE candidates, and peer-ready state.
+- [ ] Add a browser `PeerConnection` adapter that creates two data channels: reliable ordered events and unreliable/sequenced paddle/input samples.
+- [ ] Start with a host-authoritative P2P room so we can reuse the current prediction, event, snapshot, and reconciliation model quickly.
+- [ ] Add a `?p2p=1` or explicit UI option for direct casual rooms.
+- [ ] Use the server only for room setup/signaling in P2P rooms after both peers connect.
+- [ ] Add STUN configuration for direct same-city NAT traversal.
+- [ ] If direct setup fails, show a clear direct-connection-failed state and let the user retry or manually choose the existing server-routed mode.
+- [ ] Defer TURN until we measure direct connection failure rates.
+- [ ] Show whether the current match is server-routed or P2P direct.
+- [ ] Measure P2P RTT and packet jitter separately from signaling/server RTT.
+- [ ] Keep P2P casual/private for now.
+- [ ] After host-authoritative P2P works, evaluate whether lockstep/rollback is worth the extra complexity.
+
+### 3. Browser-Level Multiplayer Tests
+
+- [ ] Add Playwright coverage for two real browser clients creating and joining a room.
+- [ ] Add Playwright coverage for `?online=1&bot=1` solo bot room creation and serve.
+- [ ] Add browser coverage for P2P signaling setup.
+- [ ] Add browser coverage for P2P data channel open/close.
+- [ ] Add browser coverage for direct-connection-failed state.
+- [ ] Add browser test for player 2 mirrored camera, pointer wall, score labels, and serve hints.
+- [ ] Add browser test for reconnect/resume after page reload.
+- [ ] Add browser test for stale bot-room URL recovery.
+- [ ] Add browser test that local predicted paddle movement starts immediately after pointer movement.
+- [ ] Add browser test that authoritative snapshots do not erase local serve/hit response during the snapshot hold window.
+
+### 4. Online UX
+
+- [ ] Replace query-param-only flow with an in-game online menu.
+- [ ] Add create room, join room, and play bot online actions.
+- [ ] Add create direct/P2P room action once the prototype works.
+- [ ] Add copy invite link button.
+- [ ] Add visible room code.
+- [ ] Add visible connection route: server-routed or direct P2P.
+- [ ] Add connecting, waiting for opponent, joining, reconnecting, opponent reconnecting, opponent left, and protocol mismatch states.
+- [ ] Add user-facing errors for room not found, room full, resume denied, and server unavailable.
+- [ ] Add user-facing error for P2P negotiation failure.
+- [ ] Add a rematch button after match end.
+- [ ] Add a leave room button that intentionally exits instead of relying on socket close.
+- [ ] Add a clear distinction between local practice bot and online server bot.
+
+### 5. Match Lifecycle Rules
+
+- [ ] Decide what happens when reconnect grace expires: forfeit, room close, or return to waiting state.
+- [ ] Implement explicit forfeit behavior if a player leaves during a match.
+- [ ] Add rematch flow that preserves both connected slots.
+- [ ] For initial P2P rooms, require renegotiation through signaling after a disconnect.
+- [ ] Add room cleanup policy for abandoned waiting rooms.
+- [ ] Add room cleanup policy for finished matches.
+- [ ] Add server-side max room lifetime.
+- [ ] Add server-side idle timeout for clients that connect but never create/join/resume.
+- [ ] Decide whether score resets on reconnect after match end.
+
+### 6. Server Hardening
+
+- [ ] Add request origin checks for WebSocket upgrades.
+- [ ] Add message size limit.
+- [ ] Add per-client message rate limits.
+- [ ] Add room creation and room join attempt rate limits.
+- [ ] Add signaling-specific rate limits for offers, answers, and ICE candidates.
+- [ ] Add connection heartbeat/ping timeout on the server side.
+- [ ] Add structured server logs for room lifecycle, disconnects, reconnects, protocol errors, and rate-limit drops.
+- [ ] Add structured server logs for P2P signaling state and negotiation failures.
+- [ ] Add basic metrics: active rooms, connected clients, bot rooms, P2P rooms, reconnects, room errors, average RTT if reported by clients.
+- [ ] Add process-level graceful shutdown that notifies connected clients.
+- [ ] Add server config docs for `HOST`, `PORT`, and deployment environment variables.
+- [ ] Add health endpoint detail that does not leak sensitive room/client data.
+
+### 7. Production Deployment
+
+- [ ] Put the app behind a real HTTPS/WSS endpoint instead of raw dev servers.
+- [ ] Configure reverse proxy for static app and `/multiplayer` WebSocket upgrades.
+- [ ] Add process supervision for the multiplayer server.
+- [ ] Add deploy/start scripts that do not depend on Vite dev server.
+- [ ] Decide whether production serves a Vite build from Node, a static host, or a reverse proxy.
+- [ ] Add environment-specific multiplayer URL discovery.
+- [ ] Add CORS/origin policy for production domains.
+- [ ] Add smoke-check script for public app URL plus WebSocket health.
+- [ ] Document public test URLs and expected ports.
+- [ ] Document STUN configuration and direct-connection-failed behavior.
+
+### 8. Abuse And Fairness
+
+- [ ] Keep target clamping and stale sequenced input rejection.
+- [ ] Validate action press frequency to prevent serve/restart spam.
+- [ ] Add server-side impossible-input counters.
+- [ ] Decide acceptable online paddle caps separately for casual, bot test, and ranked.
+- [ ] Consider separating movement responsiveness from spin generation, so responsive control does not create exploit-level spin.
+- [ ] Add server-side match audit summary: max paddle speed observed, max acceleration observed, correction count, suspicious packet count.
+- [ ] Add deterministic replay capture for suspicious matches.
+- [ ] Treat host-authoritative P2P as casual/private until host advantage and cheat risks are addressed.
+- [ ] Defer ranked P2P anti-cheat/referee design until the casual P2P prototype proves the latency win.
+- [ ] Decide whether ranked needs stronger anti-cheat before public release.
+
+### 9. Transport Roadmap
+
+- [x] Keep protocol channel-aware with `reliable` and `unreliableSequenced` envelopes.
+- [x] Keep WebSocket server-authoritative rooms working as the existing baseline.
+- [ ] Make WebRTC P2P direct rooms the next transport implementation path for casual/private same-city play.
+- [ ] Add a thin transport adapter interface around the current browser WebSocket implementation if it starts leaking into game code.
+- [ ] Prototype WebRTC DataChannels before WebTransport because same-city direct routing is now a product goal.
+- [ ] Use reliable ordered DataChannels for authoritative events and unreliable/sequenced DataChannels for paddle/input samples.
+- [ ] Preserve a later WebTransport path for server-authoritative datagrams if P2P is not usable for ranked.
+- [ ] Do not build automatic transport fallback yet; direct P2P failure should produce a clear retry/manual-server-mode choice.
+
+### 10. Ranked Foundation
+
+- [ ] Add account identity or anonymous session identity.
+- [ ] Add matchmaking queue after lobby-code play is solid.
+- [ ] Add persistent match result recording.
+- [ ] Add ranked scoring rules, including whether matches require win-by-2.
+- [ ] Add server-authoritative match IDs.
+- [ ] Add reconnect rules specific to ranked.
+- [ ] Add abuse reporting or match replay export if ranked becomes public.
+
+## Suggested Milestones
+
+### Milestone A: Feel Tuning
+
+- [ ] Network debug overlay exists.
+- [ ] Solo online bot mode is comfortable enough for repeated manual testing.
+- [ ] Local online paddle response feels close to local practice.
+- [ ] Correction sizes are visible and usually small.
+- [ ] Remaining roughness is categorized with evidence.
+
+### Milestone B: P2P Direct Room Prototype
+
+- [ ] Signaling messages exist.
+- [ ] Two browsers can negotiate a WebRTC connection.
+- [ ] Reliable and unreliable DataChannels open.
+- [ ] A host-authoritative direct room can serve, rally, score, and rematch.
+- [ ] Debug overlay shows server RTT and P2P RTT separately.
+- [ ] P2P negotiation failure shows a clear retry/manual-server-mode state.
+
+### Milestone C: Browser Confidence
+
+- [ ] Two-browser create/join test passes.
+- [ ] Solo online bot browser test passes.
+- [ ] P2P direct room browser test passes.
+- [ ] Reconnect/reload browser test passes.
+- [ ] Player 2 mirror test passes.
+- [ ] Prediction/snapshot-hold behavior has browser coverage.
+
+### Milestone D: Playable Public Test
+
+- [ ] In-game online menu exists.
+- [ ] Invite link flow is usable.
+- [ ] Direct/P2P room flow is usable.
+- [ ] Reconnect/opponent-left states are understandable.
+- [ ] Raw dev-server testing is replaced by WSS deployment.
+- [ ] Server has basic logs, limits, health, and process supervision.
+
+### Milestone E: Ranked-Ready Direction
+
+- [ ] Match lifecycle rules are explicit.
+- [ ] Abuse/fairness counters exist.
+- [ ] Persistent match IDs/results exist.
+- [ ] Ranked reconnect/forfeit rules exist.
+- [ ] P2P ranked decision is based on measured latency wins, host advantage, and cheat risk.
+- [ ] WebTransport decision is based on measured server-routed bottlenecks, not speculation.
+
+## Current Manual Test URLs
+
+- Local online bot: `http://localhost:5187/?online=1&bot=1`
+- Public online bot, when the VPS dev servers are running: `http://15.204.255.0:5187/?online=1&bot=1&ws=ws%3A%2F%2F15.204.255.0%3A8787%2Fmultiplayer`
+
+## Verification Commands
+
+```bash
+npm run build
+npm run verify:simulation
+npm run verify:balance
+npm run verify:multiplayer
+```
+
+With the app server running:
+
+```bash
+GAME_URL=http://127.0.0.1:5187 npm run verify:render
+```
