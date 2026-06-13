@@ -33,6 +33,7 @@ type OnlineGameClientOptions = {
   url: string;
   roomCode?: string;
   botOpponent?: boolean;
+  matchmaking?: boolean;
   p2pDirect?: boolean;
   peerConnectionConfiguration?: RTCConfiguration;
   peerConnectionFactory?: () => RTCPeerConnection;
@@ -365,7 +366,13 @@ export class OnlineGameClient {
   getOnlineMenu(): OnlineMenuSnapshot {
     return {
       isOnline: true,
-      modeLabel: this.playingBot ? "ONLINE BOT" : this.options.p2pDirect && !this.p2pDirectDisabled ? "DIRECT ROOM" : "ONLINE ROOM",
+      modeLabel: this.playingBot
+        ? "ONLINE BOT"
+        : this.options.matchmaking && !this.roomCode
+          ? "QUICK MATCH"
+          : this.options.p2pDirect && !this.p2pDirectDisabled
+            ? "DIRECT ROOM"
+            : "ONLINE ROOM",
       status: this.status || (this.ready ? "READY" : this.connected ? "CONNECTED" : "CONNECTING"),
       roomCode: this.roomCode,
       canCopyInvite: Boolean(this.roomCode && !this.playingBot),
@@ -408,6 +415,10 @@ export class OnlineGameClient {
         this.playingBot = true;
         this.status = "CREATING BOT ROOM";
         this.send("reliable", { type: "createBotRoom" });
+      } else if (this.options.matchmaking) {
+        this.attemptedResume = false;
+        this.status = "MATCHMAKING";
+        this.send("reliable", { type: "joinMatchmaking" });
       } else {
         this.attemptedResume = false;
         this.status = "CREATING ROOM";
@@ -630,6 +641,12 @@ export class OnlineGameClient {
       if (source === "server") {
         this.startPeerNegotiation();
       }
+      return;
+    }
+
+    if (message.type === "matchmakingQueued") {
+      this.ready = false;
+      this.status = "MATCHMAKING";
       return;
     }
 
@@ -1360,7 +1377,7 @@ export class OnlineGameClient {
 
 export function shouldUseOnlineMode(location: Location) {
   const params = new URLSearchParams(location.search);
-  return params.has("online") || params.has("room") || shouldUseOnlineBot(location);
+  return params.has("online") || params.has("room") || shouldUseOnlineBot(location) || shouldUseMatchmaking(location);
 }
 
 export function shouldUseOnlineBot(location: Location) {
@@ -1373,6 +1390,12 @@ export function shouldUseP2PDirectMode(location: Location) {
   const params = new URLSearchParams(location.search);
   const value = params.get("p2p");
   return params.has("p2p") && value !== "0" && value !== "false";
+}
+
+export function shouldUseMatchmaking(location: Location) {
+  const params = new URLSearchParams(location.search);
+  const value = params.get("match");
+  return params.has("match") && value !== "0" && value !== "false";
 }
 
 export function getRoomCodeFromLocation(location: Location) {

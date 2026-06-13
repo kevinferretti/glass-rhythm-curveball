@@ -17,6 +17,7 @@ export type HudElements = {
   onlineSetupControls: HTMLElement;
   onlineRoomControls: HTMLElement;
   createOnlineButton: HTMLButtonElement;
+  matchmakingButton: HTMLButtonElement;
   onlineBotButton: HTMLButtonElement;
   p2pRoomButton: HTMLButtonElement;
   joinRoomInput: HTMLInputElement;
@@ -74,6 +75,7 @@ export function getGameDom(): GameDom {
       onlineSetupControls: requiredElement<HTMLElement>("#onlineSetupControls"),
       onlineRoomControls: requiredElement<HTMLElement>("#onlineRoomControls"),
       createOnlineButton: requiredElement<HTMLButtonElement>("#createOnlineButton"),
+      matchmakingButton: requiredElement<HTMLButtonElement>("#matchmakingButton"),
       onlineBotButton: requiredElement<HTMLButtonElement>("#onlineBotButton"),
       p2pRoomButton: requiredElement<HTMLButtonElement>("#p2pRoomButton"),
       joinRoomInput: requiredElement<HTMLInputElement>("#joinRoomInput"),

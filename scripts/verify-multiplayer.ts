@@ -331,6 +331,8 @@ let resumedSecond: TestClient | undefined;
 let botClient: TestClient | undefined;
 let p2pHost: TestClient | undefined;
 let p2pGuest: TestClient | undefined;
+let matchFirst: TestClient | undefined;
+let matchSecond: TestClient | undefined;
 
 try {
   await first.waitForOpen();
@@ -699,6 +701,29 @@ try {
     "P2P signaling after direct start",
   );
 
+  matchFirst = new TestClient(url);
+  matchSecond = new TestClient(url);
+  await matchFirst.waitForOpen();
+  await matchSecond.waitForOpen();
+  await matchFirst.waitFor((message) => message.type === "hello", "first matchmaking hello");
+  await matchSecond.waitFor((message) => message.type === "hello", "second matchmaking hello");
+  matchFirst.send("reliable", { type: "joinMatchmaking" });
+  await matchFirst.waitFor((message) => message.type === "matchmakingQueued", "matchmaking queued");
+  matchSecond.send("reliable", { type: "joinMatchmaking" });
+  const matchCreated = await matchFirst.waitFor((message) => message.type === "roomCreated", "matchmaking room created");
+  const matchJoined = await matchSecond.waitFor((message) => message.type === "roomJoined", "matchmaking room joined");
+  if (
+    matchCreated.type !== "roomCreated" ||
+    matchJoined.type !== "roomJoined" ||
+    matchCreated.roomCode !== matchJoined.roomCode ||
+    matchCreated.playerIndex !== 0 ||
+    matchJoined.playerIndex !== 1
+  ) {
+    throw new Error(`Matchmaking did not pair clients into one room: ${JSON.stringify({ matchCreated, matchJoined })}`);
+  }
+  await matchFirst.waitFor((message) => message.type === "roomReady" && message.roomCode === matchCreated.roomCode, "matchmaking first ready");
+  await matchSecond.waitFor((message) => message.type === "roomReady" && message.roomCode === matchCreated.roomCode, "matchmaking second ready");
+
   botClient = new TestClient(url);
   await botClient.waitForOpen();
   const botHello = await botClient.waitFor((message) => message.type === "hello", "bot hello");
@@ -751,5 +776,7 @@ try {
   botClient?.close();
   p2pHost?.close();
   p2pGuest?.close();
+  matchFirst?.close();
+  matchSecond?.close();
   await server.close();
 }

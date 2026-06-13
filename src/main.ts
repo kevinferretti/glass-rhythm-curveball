@@ -12,6 +12,7 @@ import {
   getMultiplayerUrl,
   getRoomCodeFromLocation,
   OnlineGameClient,
+  shouldUseMatchmaking,
   shouldUseOnlineBot,
   shouldUseOnlineMode,
   shouldUseP2PDirectMode,
@@ -97,6 +98,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
       url: getMultiplayerUrl(window.location),
       roomCode: getRoomCodeFromLocation(window.location),
       botOpponent: shouldUseOnlineBot(window.location),
+      matchmaking: shouldUseMatchmaking(window.location),
       p2pDirect: shouldUseP2PDirectMode(window.location),
       peerConnectionConfiguration: multiplayer.p2p.peerConnection,
       peerConnectionFactory: verifyMode ? window.__curveballPeerConnectionFactory : undefined,
@@ -105,6 +107,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set("online", "1");
         nextUrl.searchParams.set("room", roomCode);
+        nextUrl.searchParams.delete("match");
         if (shouldUseOnlineBot(window.location)) {
           nextUrl.searchParams.set("bot", "1");
         }
@@ -126,6 +129,7 @@ function stopHudPointerAction(element: HTMLElement) {
 [
   dom.hud.audioToggle,
   dom.hud.createOnlineButton,
+  dom.hud.matchmakingButton,
   dom.hud.onlineBotButton,
   dom.hud.p2pRoomButton,
   dom.hud.joinRoomInput,
@@ -138,12 +142,13 @@ function stopHudPointerAction(element: HTMLElement) {
   dom.hud.rematchButton,
 ].forEach(stopHudPointerAction);
 
-function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean } = {}) {
+function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean; matchmaking?: boolean } = {}) {
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set("online", "1");
   nextUrl.searchParams.delete("room");
   nextUrl.searchParams.delete("bot");
   nextUrl.searchParams.delete("p2p");
+  nextUrl.searchParams.delete("match");
   if (options.roomCode) {
     nextUrl.searchParams.set("room", options.roomCode);
   }
@@ -152,6 +157,9 @@ function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boo
   }
   if (options.p2p) {
     nextUrl.searchParams.set("p2p", "1");
+  }
+  if (options.matchmaking) {
+    nextUrl.searchParams.set("match", "1");
   }
   window.location.assign(nextUrl.toString());
 }
@@ -162,6 +170,7 @@ function localPracticeUrl() {
   nextUrl.searchParams.delete("room");
   nextUrl.searchParams.delete("bot");
   nextUrl.searchParams.delete("p2p");
+  nextUrl.searchParams.delete("match");
   nextUrl.searchParams.delete("ws");
   nextUrl.searchParams.delete("netdebug");
   return nextUrl.toString();
@@ -173,6 +182,9 @@ function normalizedJoinCode() {
 
 dom.hud.createOnlineButton.addEventListener("click", () => {
   navigateToOnline();
+});
+dom.hud.matchmakingButton.addEventListener("click", () => {
+  navigateToOnline({ matchmaking: true });
 });
 dom.hud.onlineBotButton.addEventListener("click", () => {
   navigateToOnline({ bot: true });
@@ -369,6 +381,7 @@ async function copyInviteLink() {
   nextUrl.searchParams.set("online", "1");
   nextUrl.searchParams.set("room", roomCode);
   nextUrl.searchParams.delete("bot");
+  nextUrl.searchParams.delete("match");
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(nextUrl.toString());

@@ -28,6 +28,7 @@ export type P2PSignal =
 export type ClientReliableMessage =
   | { type: "createRoom" }
   | { type: "createBotRoom" }
+  | { type: "joinMatchmaking" }
   | { type: "joinRoom"; roomCode: string }
   | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
   | { type: "leaveRoom" }
@@ -87,6 +88,7 @@ export type ServerReliableMessage =
       model: GameModel;
     }
   | { type: "roomReady"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | { type: "matchmakingQueued"; serverTime: number }
   | { type: "p2pDirectStarted"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number }
   | { type: "rematchRequested"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | {

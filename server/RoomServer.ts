@@ -315,6 +315,7 @@ export class CurveballRoomServer {
   private readonly options: ResolvedRoomServerOptions;
   private readonly clients = new Set<ClientConnection>();
   private readonly rooms = new Map<string, Room>();
+  private readonly matchmakingQueue: ClientConnection[] = [];
   private readonly roomAttemptRates = new Map<string, RateBucket>();
   private readonly metrics: ServerMetrics = {
     reconnects: 0,
@@ -500,15 +501,22 @@ export class CurveballRoomServer {
   private handleMessage(client: ClientConnection, message: ClientMessage) {
     if (message.type === "createRoom") {
       if (!this.allowRoomAttempt(client, "createRoom")) return;
+      this.removeFromMatchmaking(client);
       this.createRoom(client);
     } else if (message.type === "createBotRoom") {
       if (!this.allowRoomAttempt(client, "createBotRoom")) return;
+      this.removeFromMatchmaking(client);
       this.createBotRoom(client);
+    } else if (message.type === "joinMatchmaking") {
+      if (!this.allowRoomAttempt(client, "joinMatchmaking")) return;
+      this.joinMatchmaking(client);
     } else if (message.type === "joinRoom") {
       if (!this.allowRoomAttempt(client, "joinRoom")) return;
+      this.removeFromMatchmaking(client);
       this.joinRoom(client, message.roomCode);
     } else if (message.type === "resumeRoom") {
       if (!this.allowRoomAttempt(client, "resumeRoom")) return;
+      this.removeFromMatchmaking(client);
       this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
     } else if (message.type === "leaveRoom") {
       this.leaveRoom(client);
@@ -638,6 +646,43 @@ export class CurveballRoomServer {
       tick: room.tick,
       serverTime: Date.now(),
     });
+  }
+
+  private joinMatchmaking(client: ClientConnection) {
+    if (client.room) {
+      this.sendError(client, "already_in_room", "Client is already in a room.");
+      return;
+    }
+
+    this.removeFromMatchmaking(client);
+    const opponent = this.matchmakingQueue.shift();
+    if (!opponent || opponent.ws.readyState !== WebSocket.OPEN || opponent.room) {
+      this.matchmakingQueue.push(client);
+      this.log("matchmaking_queued", { clientId: client.id, queueSize: this.matchmakingQueue.length });
+      this.send(client, "reliable", {
+        type: "matchmakingQueued",
+        serverTime: Date.now(),
+      });
+      return;
+    }
+
+    this.log("matchmaking_matched", { player0ClientId: opponent.id, player1ClientId: client.id });
+    this.createRoom(opponent);
+    const matchedRoom = opponent.room as Room | undefined;
+    if (!matchedRoom) return;
+    this.joinRoom(client, matchedRoom.code);
+  }
+
+  private removeFromMatchmaking(client: ClientConnection) {
+    const index = this.matchmakingQueue.indexOf(client);
+    if (index < 0) return false;
+    this.matchmakingQueue.splice(index, 1);
+    this.log("matchmaking_cancelled", { clientId: client.id, queueSize: this.matchmakingQueue.length });
+    return true;
+  }
+
+  private isInMatchmaking(client: ClientConnection) {
+    return this.matchmakingQueue.includes(client);
   }
 
   private createRoom(client: ClientConnection) {
@@ -1152,6 +1197,7 @@ export class CurveballRoomServer {
   }
 
   private removeClient(client: ClientConnection, intentionalLeave = false) {
+    this.removeFromMatchmaking(client);
     const room = client.room;
     const playerIndex = client.playerIndex;
     if (!room || playerIndex === undefined || room.players[playerIndex].connection !== client) return;
@@ -1243,7 +1289,7 @@ export class CurveballRoomServer {
         client.ws.terminate();
         continue;
       }
-      if (!client.room && now - client.connectedAt > this.options.idleClientTimeoutMs) {
+      if (!client.room && !this.isInMatchmaking(client) && now - client.connectedAt > this.options.idleClientTimeoutMs) {
         this.sendError(client, "idle_timeout", "Connection was idle for too long.");
         this.log("client_idle_timeout", { clientId: client.id });
         client.ws.close(1000, "idle_timeout");

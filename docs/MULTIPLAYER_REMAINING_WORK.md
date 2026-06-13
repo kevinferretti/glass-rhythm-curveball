@@ -32,7 +32,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Query-gated host-authoritative WebRTC direct room prototype with player 0 as host.
 - [x] Signaling-only server mode after both P2P peers confirm direct readiness.
 - [x] Default STUN-backed P2P configuration, visible route UI, retryable direct-setup failure state, and P2P RTT/jitter diagnostics.
-- [x] In-game online menu for server rooms, online bot rooms, direct room setup, invite copying, explicit leave, and rematch requests.
+- [x] In-game online menu for server rooms, quick match, online bot rooms, direct room setup, invite copying, explicit leave, and rematch requests.
 
 ## Known Issues From Manual Testing
 
@@ -235,7 +235,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 - [x] Add account identity or anonymous session identity.
   The server assigns each WebSocket connection an anonymous `anon_*` session ID in `hello`.
-- [ ] Add matchmaking queue after lobby-code play is solid.
+- [x] Add matchmaking queue after lobby-code play is solid.
+  The HUD `MATCH` action and `?match=1` URL path queue casual quick-match clients, pair the first two waiting humans into a normal server-routed room, and reuse existing roomCreated/roomJoined/roomReady lifecycle messages.
 - [x] Add persistent match result recording.
   Match-end summaries append to `MATCH_RESULTS_PATH` as JSONL with match ID, score, mode, end reason, winner, and audit summary.
 - [x] Add ranked scoring rules, including whether matches require win-by-2.

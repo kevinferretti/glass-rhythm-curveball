@@ -31,7 +31,9 @@ Durable decision log for project design choices.
 * Keep production static serving outside the multiplayer process.
   The production path is to build Vite into `dist/`, serve those files from a static host or reverse proxy, and run `npm start` as the dedicated multiplayer/health WebSocket process. This keeps TLS, cache policy, and static file concerns in the deployment layer while the Node process focuses on room lifecycle, protocol validation, health metrics, and graceful shutdown.
 * Start ranked foundations with server-owned anonymous identity, match IDs, and append-only results.
-  Full accounts, matchmaking, and ranked storage remain future work, but the server now owns anonymous connection IDs, authoritative match IDs, audit summaries, and JSONL result/replay persistence. This gives later ranked work stable identifiers and review artifacts without pretending host-authoritative P2P is ranked-safe.
+  Full accounts, ratings, and ranked storage remain future work, but the server now owns anonymous connection IDs, authoritative match IDs, audit summaries, and JSONL result/replay persistence. This gives later ranked work stable identifiers and review artifacts without pretending host-authoritative P2P is ranked-safe.
+* Keep first matchmaking casual and room-shaped.
+  Quick match pairs the first two queued human WebSocket clients into the existing server-routed room lifecycle and reuses roomCreated/roomJoined/roomReady messages. It deliberately does not add ratings, accounts, ranked rules, or transport auto-selection yet.
 * Keep rollback/lockstep/server-referee work out of this audit pass.
   Host-authoritative P2P now works for casual/private rooms, but ranked P2P still needs measured latency wins, host-advantage analysis, and cheat-risk work before adding lockstep, rollback, or a server referee. Match presentation was added as transport-agnostic HUD state, preserving the current WebSocket and query-gated P2P paths instead of creating a different online direction.
 * Keep spin bounded by spin-specific caps before splitting movement and spin controls.

@@ -385,6 +385,34 @@ async function verifyOnlineMenuCreateJoinAndLeave(baseUrl: string, wsUrl: string
   }
 }
 
+async function verifyOnlineMenuQuickMatch(baseUrl: string, wsUrl: string) {
+  const firstContext = await browser.newContext();
+  const secondContext = await browser.newContext();
+  try {
+    const first = await newDebugPage(firstContext, offlineAppUrl(baseUrl, wsUrl));
+    const second = await newDebugPage(secondContext, offlineAppUrl(baseUrl, wsUrl));
+    await first.locator("#matchmakingButton").click();
+    await first.waitForLoadState("domcontentloaded");
+    await first.waitForFunction(() => Boolean(window.__curveballDebug));
+    const queuedMode = await first.locator("#onlineModeLabel").textContent();
+    const queuedState = await waitForOnline(first, (state) => state.online?.status === "MATCHMAKING", "quick-match queued", 8_000);
+    assert(queuedMode === "QUICK MATCH", `Quick-match action did not enter matchmaking mode: ${queuedMode}/${JSON.stringify(queuedState.online)}`);
+
+    await second.locator("#matchmakingButton").click();
+    await second.waitForLoadState("domcontentloaded");
+    await second.waitForFunction(() => Boolean(window.__curveballDebug));
+
+    const [firstReady, secondReady] = await Promise.all([waitForReady(first, "quick-match first ready"), waitForReady(second, "quick-match second ready")]);
+    assert(
+      firstReady.online?.roomCode && firstReady.online.roomCode === secondReady.online?.roomCode,
+      `Quick-match clients did not share a room: ${JSON.stringify({ first: firstReady.online, second: secondReady.online })}`,
+    );
+  } finally {
+    await firstContext.close();
+    await secondContext.close();
+  }
+}
+
 async function verifyOnlineMenuBotAndDirectActions(baseUrl: string, wsUrl: string) {
   const botContext = await browser.newContext();
   const directContext = await browser.newContext();
@@ -830,6 +858,7 @@ try {
   await runCheck("two-browser-create-join", () => verifyTwoBrowserCreateJoin(baseUrl, wsUrl));
   await runCheck("reconnect-resume-after-reload", () => verifyReconnectResumeAfterReload(baseUrl, wsUrl));
   await runCheck("online-menu-create-join-and-leave", () => verifyOnlineMenuCreateJoinAndLeave(baseUrl, wsUrl));
+  await runCheck("online-menu-quick-match", () => verifyOnlineMenuQuickMatch(baseUrl, wsUrl));
   await runCheck("online-menu-bot-and-direct-actions", () => verifyOnlineMenuBotAndDirectActions(baseUrl, wsUrl));
   await runCheck("solo-online-bot-stale-recovery-and-serve", () => verifySoloBotAndStaleRecovery(baseUrl, wsUrl));
   await runCheck("local-predicted-paddle-starts-immediately", () => verifyPredictedPaddleStartsImmediately(baseUrl, wsUrl));
