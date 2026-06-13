@@ -1,4 +1,5 @@
 import { physics } from "../config";
+import { matchRuleLabel } from "../game/matchRules";
 import type { PlayerIndex, ServerDirection } from "../game/state";
 import { lengthVec2, lengthVec3 } from "../game/vector";
 import type { HudElements } from "../dom";
@@ -37,7 +38,7 @@ export class HudPresenter {
     this.elements.playerScore.textContent = `${localScore}`;
     this.elements.botScore.textContent = `${remoteScore}`;
     this.elements.rallyText.textContent = localizeWinner(state.winner, localPlayer) || `RALLY ${state.rally}`;
-    this.elements.statusText.textContent = options.statusOverride ?? localizeLastScorer(state.lastScorer, localPlayer) ?? "FIRST TO 7";
+    this.elements.statusText.textContent = options.statusOverride ?? localizeLastScorer(state.lastScorer, localPlayer) ?? matchRuleLabel();
     this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
     this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);

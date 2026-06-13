@@ -48,6 +48,12 @@ Durable decision log for project design choices.
   Reconciliation now decays visual ball offsets with an adaptive 75-160 ms blend: small corrections clear quickly, larger but still playable corrections get a slightly longer fade, and corrections above `2.25` arena units hard-snap. That threshold is near paddle scale, so the client does not hide real hit/miss disagreement behind rubber-band presentation.
 * Use smoothed recent swipe as the launch source for serves and rally hits.
   Pointer events do not arrive at the 120 Hz simulation rate, so single-tick paddle velocity is not a reliable input for spin. `PaddleState.recentSwipe` now attacks toward meaningful paddle motion and decays when motion stops; both serve and rally launch paths read that same signal so flicks remain readable without making rally spin depend on event timing.
+* Add late spin as a second deterministic ball-spin channel.
+  Early curve remains readable and immediate. Faster flicks additionally populate `BallState.lateSpin`, which applies after a short delay and is replayed by bot prediction, snapshots, and event payloads. This gives strong flicks a learnable late snap without adding nondeterministic shot behavior.
+* Make match rules explicit while preserving casual defaults.
+  Current play remains first-to-7 win-by-1, matching existing balance and multiplayer expectations. The match-rule helper supports win-by settings and records the future ranked win-by-2 intent in config, so ranked can opt in later without scattering score checks across UI and simulation code.
+* Give the bot offensive intent without making mirror balance asymmetric.
+  Named bot profiles live in config, but the default mirror harness uses the same striker profile on both sides. The profile offsets returns away from the opponent and adds a spin lane, preserving fairness while making the bot more than a faster tracking target.
 * Queue touch serves on release, while keeping mouse and pen serves immediate.
   A touch `pointerdown` happens before any flick motion exists, so queuing the serve there prevents touch players from generating the same `recentSwipe` spin path as mouse players. The pointer controller now tracks the active touch pointer, updates aim during movement, and queues the serve on `pointerup`; taps still serve because their release queues the same action.
 * Keep local bot auto-serve in the browser control loop instead of changing room transport behavior.

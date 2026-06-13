@@ -104,9 +104,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: critical collision, launch, spin, and prediction behavior has deterministic test coverage.
   Acceptance note: `npm run verify:physics` covers `smoothRamp`, corner detection, wall clamping/bounce pulse coordinates, serve and rally launch spin from `recentSwipe`, and deterministic bounded bot prediction.
 
-- [ ] Add win-by-2 match rules if ranked scoring needs it.
+- [x] Add win-by-2 match rules if ranked scoring needs it.
   Problem: competitive match structure currently lacks win-by-2.
   Acceptance: match-ending rules are explicit in code and UI.
+  Acceptance note: `src/game/matchRules.ts` now owns explicit first-to/win-by logic, the HUD reads `matchRuleLabel()`, casual defaults remain first-to-7 win-by-1, and `gameplay.match.rankedWinBy` records the intended ranked win-by-2 setting without changing casual multiplayer behavior.
 
 - [x] Pause or degrade cleanly on tab-out.
   Problem: the game has no pause-on-background behavior.
@@ -125,13 +126,15 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: rallies feel like they build musically without overwhelming gameplay readability.
   Acceptance note: rally count adds offbeat mallet/noise layers, ball depth/spin/pace drive the audio filter, and event cues are quantized to beat subdivisions while render hit pulses remain tied to simulation events.
 
-- [ ] Add late-breaking spin as a second spin type.
+- [x] Add late-breaking spin as a second spin type.
   Direction: keep current early curve for readability, while faster flicks buy a late snap.
   Acceptance: late curve is learnable, counterable, and creates real miss pressure.
+  Acceptance note: the serializable ball model now carries `lateSpin`, fast swipes buy a delayed curve envelope after the readable early curve, wall bounces transform both spin channels, bot prediction simulates the same late snap, and `npm run verify:physics` plus `npm run verify:balance` cover the behavior.
 
-- [ ] Give the bot offensive intent.
+- [x] Give the bot offensive intent.
   Direction: bot should aim away from player position, choose deliberate spin, and expose named personality profiles with distinct aggression/reaction settings.
   Acceptance: the ladder feels varied and fair, not just faster.
+  Acceptance note: `gameplay.botProfiles` exposes named striker/counter settings; the default striker target offsets incoming returns away from the opponent and adds a spin lane while preserving the prior balance envelope. `npm run verify:balance` reports 8.93-hit average rallies, p95 11, max 17, and a 45/75 mirror split across 120 matches.
 
 - [x] Build a headless bot-vs-bot balance harness.
   Direction: run roughly 1,000 matches and report rally-length distributions.

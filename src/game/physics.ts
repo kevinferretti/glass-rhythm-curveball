@@ -12,6 +12,14 @@ export function cornerFactor(xRatio: number, yRatio: number, start: number) {
   return smoothRamp(Math.min(Math.abs(xRatio), Math.abs(yRatio)), start, 1);
 }
 
+export function lateCurveEnvelope(spinAge: number) {
+  const attackEnd = physics.lateCurveDelay + physics.lateCurveWindow * 0.35;
+  const releaseEnd = physics.lateCurveDelay + physics.lateCurveWindow;
+  const attack = smoothRamp(spinAge, physics.lateCurveDelay, attackEnd);
+  const release = 1 - smoothRamp(spinAge, attackEnd, releaseEnd);
+  return attack * release;
+}
+
 export function clampTransverseVelocity(vel: Vec3) {
   const transverseSpeed = Math.hypot(vel.x, vel.y);
   if (transverseSpeed > physics.maxTransverseSpeed) {
@@ -28,18 +36,21 @@ export function applyArenaBounds(
   limitX: number,
   limitY: number,
   emitWallPulse?: WallPulseEmitter,
+  lateSpin?: Vec2,
 ) {
   let wallHit = false;
   if (pos.x > limitX) {
     pos.x = limitX;
     vel.x = -Math.abs(vel.x) * physics.wallBounce;
     spin.x *= physics.wallSpinBounce;
+    if (lateSpin) lateSpin.x *= physics.wallSpinBounce;
     wallHit = true;
     emitWallPulse?.("x", pos.x, pos.y, pos.z);
   } else if (pos.x < -limitX) {
     pos.x = -limitX;
     vel.x = Math.abs(vel.x) * physics.wallBounce;
     spin.x *= physics.wallSpinBounce;
+    if (lateSpin) lateSpin.x *= physics.wallSpinBounce;
     wallHit = true;
     emitWallPulse?.("x", pos.x, pos.y, pos.z);
   }
@@ -48,12 +59,14 @@ export function applyArenaBounds(
     pos.y = limitY;
     vel.y = -Math.abs(vel.y) * physics.wallBounce;
     spin.y *= physics.wallSpinBounce;
+    if (lateSpin) lateSpin.y *= physics.wallSpinBounce;
     wallHit = true;
     emitWallPulse?.("y", pos.x, pos.y, pos.z);
   } else if (pos.y < -limitY) {
     pos.y = -limitY;
     vel.y = Math.abs(vel.y) * physics.wallBounce;
     spin.y *= physics.wallSpinBounce;
+    if (lateSpin) lateSpin.y *= physics.wallSpinBounce;
     wallHit = true;
     emitWallPulse?.("y", pos.x, pos.y, pos.z);
   }
@@ -74,5 +87,9 @@ export function applyArenaBounds(
   const spinDamp = 1 + (physics.cornerSpinDamping - 1) * escape;
   spin.x *= spinDamp;
   spin.y *= spinDamp;
+  if (lateSpin) {
+    lateSpin.x *= spinDamp;
+    lateSpin.y *= spinDamp;
+  }
   clampTransverseVelocity(vel);
 }

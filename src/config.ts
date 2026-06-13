@@ -39,6 +39,13 @@ export const physics = {
   curveEarlyBoost: 1.75,
   curveEarlyWindow: 0.28,
   spinDecayRate: 2.2,
+  lateSpinStartSwipe: 10.5,
+  lateSpinFullSwipe: 19,
+  maxLateSpin: 3,
+  lateCurveStrength: 8.4,
+  lateCurveDelay: 0.34,
+  lateCurveWindow: 0.26,
+  lateSpinDecayRate: 1.4,
   maxTransverseSpeed: 8.6,
   wallBounce: 0.94,
   wallSpinBounce: -0.66,
@@ -51,6 +58,25 @@ export const physics = {
 
 export const gameplay = {
   autoBotServeDelaySeconds: 0.72,
+  match: {
+    targetScore: 7,
+    winBy: 1,
+    rankedWinBy: 2,
+  },
+  botProfiles: {
+    striker: {
+      aggression: 0.78,
+      reaction: 1.07,
+      spinIntent: 0.9,
+      disguise: 0.2,
+    },
+    counter: {
+      aggression: 0.56,
+      reaction: 0.98,
+      spinIntent: 0.44,
+      disguise: 0.15,
+    },
+  },
 };
 
 export const renderQuality = {

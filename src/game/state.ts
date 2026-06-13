@@ -29,6 +29,7 @@ export type BallState = {
   pos: Vec3;
   vel: Vec3;
   spin: Vec2;
+  lateSpin: Vec2;
   spinAge: number;
   baseSpeed: number;
 };
@@ -55,6 +56,7 @@ export type BallSnapshot = {
   pos: Vec3;
   vel: Vec3;
   spin: Vec2;
+  lateSpin: Vec2;
   spinAge: number;
 };
 
@@ -86,6 +88,7 @@ export function createBallState(): BallState {
     pos: vec3(0, 0, -arena.wallZ + paddles.wallInset + 0.36),
     vel: vec3(),
     spin: vec2(),
+    lateSpin: vec2(),
     spinAge: 0,
     baseSpeed: physics.baseSpeed,
   };
@@ -113,6 +116,7 @@ export function cloneBallSnapshot(ball: BallState): BallSnapshot {
     pos: cloneVec3(ball.pos),
     vel: cloneVec3(ball.vel),
     spin: cloneVec2(ball.spin),
+    lateSpin: cloneVec2(ball.lateSpin),
     spinAge: ball.spinAge,
   };
 }
@@ -127,6 +131,7 @@ export function cloneGameModel(model: GameModel): GameModel {
       pos: cloneVec3(model.ball.pos),
       vel: cloneVec3(model.ball.vel),
       spin: cloneVec2(model.ball.spin),
+      lateSpin: cloneVec2(model.ball.lateSpin),
       spinAge: model.ball.spinAge,
       baseSpeed: model.ball.baseSpeed,
     },
@@ -149,6 +154,7 @@ export function copyGameModelInto(target: GameModel, source: GameModel) {
   copyVec3(target.ball.pos, source.ball.pos);
   copyVec3(target.ball.vel, source.ball.vel);
   copyVec2(target.ball.spin, source.ball.spin);
+  copyVec2(target.ball.lateSpin, source.ball.lateSpin);
   target.ball.spinAge = source.ball.spinAge;
   target.ball.baseSpeed = source.ball.baseSpeed;
 }

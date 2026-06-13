@@ -1,4 +1,4 @@
-import { arena, paddles, physics } from "../config";
+import { arena, gameplay, paddles, physics } from "../config";
 import {
   cloneBallSnapshot,
   copyGameModelInto,
@@ -29,7 +29,8 @@ import {
   subVec2,
   vec2,
 } from "./vector";
-import { applyArenaBounds, clampTransverseVelocity, cornerFactor, smoothRamp } from "./physics";
+import { matchWinner } from "./matchRules";
+import { applyArenaBounds, clampTransverseVelocity, cornerFactor, lateCurveEnvelope, smoothRamp } from "./physics";
 
 const botTickSeconds = 1 / 120;
 
@@ -105,15 +106,33 @@ export class GameSimulation {
 
   createBotInput(tick: number, player: PlayerIndex = 1): PlayerInput {
     const predicted = this.cachedPredictBallAtPaddleWall(player);
+    const profile = gameplay.botProfiles.striker;
     const calmTime = tick * botTickSeconds;
     const phase = player === 0 ? 1.73 : 0;
     const calmTarget = vec2(Math.sin(calmTime * 0.42 + phase) * 0.48, Math.cos(calmTime * 0.37 + phase) * 0.48);
     const incoming = player === 0 ? this.ball.vel.z < 0 : this.ball.vel.z > 0;
     const pressure = clamp(this.state.rally / 10, 0, 1);
+    const opponent = player === 0 ? this.bot : this.player;
     const returnCentering = lerp(0.88, 0.72, pressure);
-    const disguise = vec2(Math.sin(calmTime * 1.7 + phase) * 0.18 * pressure, Math.cos(calmTime * 1.34 + phase) * 0.18 * pressure);
-    const target = incoming ? vec2(predicted.x * returnCentering + disguise.x, predicted.y * returnCentering + disguise.y) : calmTarget;
-    const maxSpeed = lerp(8.6, 13.2, pressure);
+    const disguise = vec2(
+      Math.sin(calmTime * 1.7 + phase) * profile.disguise * 0.9 * pressure,
+      Math.cos(calmTime * 1.34 + phase) * profile.disguise * 0.9 * pressure,
+    );
+    const awayFromOpponent = vec2(-opponent.pos.x, -opponent.pos.y);
+    if (lengthSqVec2(awayFromOpponent) < 0.01) {
+      setVec2(awayFromOpponent, Math.sin(calmTime * 0.91 + phase), Math.cos(calmTime * 0.83 + phase));
+    }
+    normalizeVec2(awayFromOpponent);
+    const attackAmount = profile.aggression * lerp(0.04, 0.22, pressure);
+    const spinLaneAmount = profile.spinIntent * lerp(0.03, 0.16, pressure);
+    const spinLane = vec2(-awayFromOpponent.y * spinLaneAmount, awayFromOpponent.x * spinLaneAmount);
+    const target = incoming
+      ? vec2(
+          predicted.x * returnCentering - awayFromOpponent.x * attackAmount + spinLane.x + disguise.x,
+          predicted.y * returnCentering - awayFromOpponent.y * attackAmount + spinLane.y + disguise.y,
+        )
+      : calmTarget;
+    const maxSpeed = lerp(8.6, 13.2, pressure) * profile.reaction;
     return {
       targetX: target.x,
       targetY: target.y,
@@ -180,6 +199,7 @@ export class GameSimulation {
     this.positionBallForServe();
     setVec3(this.ball.vel, 0, 0, 0);
     setVec2(this.ball.spin, 0, 0);
+    setVec2(this.ball.lateSpin, 0, 0);
     this.ball.spinAge = 0;
     events.push({ type: "trailCleared" }, { type: "ballReset", server: this.state.server, ball: cloneBallSnapshot(this.ball) });
   }
@@ -242,13 +262,14 @@ export class GameSimulation {
     const scorer: PlayerIndex = playerWon ? 0 : 1;
     events.push({ type: "score", scorer, playerScore: this.state.playerScore, botScore: this.state.botScore });
 
-    if (this.state.playerScore >= 7 || this.state.botScore >= 7) {
-      const winner: PlayerIndex = this.state.playerScore > this.state.botScore ? 0 : 1;
+    const winner = matchWinner(this.state.playerScore, this.state.botScore);
+    if (winner !== undefined) {
       this.state.winner = winner === 0 ? "MATCH WON" : "MATCH LOST";
       this.state.serving = true;
       this.positionBallForServe();
       setVec3(this.ball.vel, 0, 0, 0);
       setVec2(this.ball.spin, 0, 0);
+      setVec2(this.ball.lateSpin, 0, 0);
       this.ball.spinAge = 0;
       events.push({ type: "matchEnd", winner });
       return;
@@ -262,6 +283,7 @@ export class GameSimulation {
     const rawSwipeSpeed = lengthVec2(rawSwipe);
     const swipeSpeed = Math.min(rawSwipeSpeed, physics.maxSwipeForSpin);
     const spinPower = smoothRamp(swipeSpeed, physics.minSwipeForSpin, physics.fullSwipeForSpin);
+    const lateSpinPower = smoothRamp(swipeSpeed, physics.lateSpinStartSwipe, physics.lateSpinFullSwipe);
     const spinDirection = rawSwipeSpeed > 0.001 ? normalizeVec2(rawSwipe) : vec2(0, 0);
     const cornerAim = cornerFactor(offset.x, offset.y, physics.cornerAimSofteningStart);
     const aimDamping = 1 - cornerAim * physics.cornerAimDamping;
@@ -278,6 +300,7 @@ export class GameSimulation {
     this.ball.vel.y = launch.y;
     this.ball.vel.z = outgoingDirection * Math.max(physics.minForwardSpeed, Math.sqrt(Math.max(pace * pace - launchLengthSq, physics.minForwardSpeed ** 2)));
     setVec2(this.ball.spin, spinDirection.x * spinPower * physics.maxSpin, spinDirection.y * spinPower * physics.maxSpin);
+    setVec2(this.ball.lateSpin, spinDirection.x * lateSpinPower * physics.maxLateSpin, spinDirection.y * lateSpinPower * physics.maxLateSpin);
     this.ball.spinAge = 0;
   }
 
@@ -305,14 +328,19 @@ export class GameSimulation {
       this.ball.pos.y += (server.pos.y - this.ball.pos.y) * 0.16;
       this.ball.pos.z += (serveZ - this.ball.pos.z) * 0.08;
       setVec2(this.ball.spin, 0, 0);
+      setVec2(this.ball.lateSpin, 0, 0);
       this.ball.spinAge = 0;
       return;
     }
 
     const earlyCurve = 1 + (physics.curveEarlyBoost - 1) * (1 - smoothRamp(this.ball.spinAge, 0, physics.curveEarlyWindow));
+    const lateCurve = lateCurveEnvelope(this.ball.spinAge);
     this.ball.vel.x += this.ball.spin.x * physics.curveStrength * earlyCurve * dt;
     this.ball.vel.y += this.ball.spin.y * physics.curveStrength * earlyCurve * dt;
+    this.ball.vel.x += this.ball.lateSpin.x * physics.lateCurveStrength * lateCurve * dt;
+    this.ball.vel.y += this.ball.lateSpin.y * physics.lateCurveStrength * lateCurve * dt;
     multiplyVec2(this.ball.spin, Math.exp(-physics.spinDecayRate * dt));
+    multiplyVec2(this.ball.lateSpin, Math.exp(-physics.lateSpinDecayRate * dt));
     this.ball.spinAge += dt;
 
     clampTransverseVelocity(this.ball.vel);
@@ -320,9 +348,17 @@ export class GameSimulation {
 
     const limitX = arena.width / 2 - this.ball.radius;
     const limitY = arena.height / 2 - this.ball.radius;
-    applyArenaBounds(this.ball.pos, this.ball.vel, this.ball.spin, limitX, limitY, (axis, x, y, z) => {
-      events.push({ type: "wallBounce", axis, x, y, z });
-    });
+    applyArenaBounds(
+      this.ball.pos,
+      this.ball.vel,
+      this.ball.spin,
+      limitX,
+      limitY,
+      (axis, x, y, z) => {
+        events.push({ type: "wallBounce", axis, x, y, z });
+      },
+      this.ball.lateSpin,
+    );
 
     if (this.ball.vel.z < 0 && this.ball.pos.z - this.ball.radius <= this.player.z) {
       this.ball.pos.z = this.player.z + this.ball.radius;
@@ -424,6 +460,7 @@ export class GameSimulation {
     const pos = cloneVec3(this.ball.pos);
     const vel = cloneVec3(this.ball.vel);
     const spin = cloneVec2(this.ball.spin);
+    const lateSpin = cloneVec2(this.ball.lateSpin);
     const limitX = arena.width / 2 - this.ball.radius;
     const limitY = arena.height / 2 - this.ball.radius;
     let spinAge = this.ball.spinAge;
@@ -431,14 +468,18 @@ export class GameSimulation {
 
     for (let i = 0; i < 320; i += 1) {
       const earlyCurve = 1 + (physics.curveEarlyBoost - 1) * (1 - smoothRamp(spinAge, 0, physics.curveEarlyWindow));
+      const lateCurve = lateCurveEnvelope(spinAge);
       vel.x += spin.x * physics.curveStrength * earlyCurve * step;
       vel.y += spin.y * physics.curveStrength * earlyCurve * step;
+      vel.x += lateSpin.x * physics.lateCurveStrength * lateCurve * step;
+      vel.y += lateSpin.y * physics.lateCurveStrength * lateCurve * step;
       multiplyVec2(spin, Math.exp(-physics.spinDecayRate * step));
+      multiplyVec2(lateSpin, Math.exp(-physics.lateSpinDecayRate * step));
       spinAge += step;
 
       clampTransverseVelocity(vel);
       addScaledVec3(pos, vel, step);
-      applyArenaBounds(pos, vel, spin, limitX, limitY);
+      applyArenaBounds(pos, vel, spin, limitX, limitY, undefined, lateSpin);
 
       if (player === 0 && pos.z - this.ball.radius <= targetPaddle.z) {
         return vec2(pos.x, pos.y);

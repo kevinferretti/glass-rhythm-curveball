@@ -39,10 +39,19 @@ Durable project knowledge for future contributors and agents.
   * `PlayerInput.maxSpeed` and `PlayerInput.maxAcceleration` can cap or tune specific controllers, including online authority and deterministic bots.
   * `PaddleState.recentSwipe` is the shared smoothed velocity signal for both serves and rally hits, so rally spin does not depend on one 120 Hz tick lining up with a pointer event.
   * Touch control queues serve actions on touch release instead of touch press, allowing touch flicks to build `recentSwipe` before the serve. Mouse and pen clicks still queue the action on press.
+* Ball spin has two deterministic channels:
+  * `BallState.spin` is the readable early curve channel and decays as before.
+  * `BallState.lateSpin` is set only by faster swipes, applies a delayed curve envelope, decays separately, and is included in snapshots/events so local, server-authoritative, and P2P prediction stay aligned.
+  * Wall bounds transform both spin channels, and bot trajectory prediction replays both channels.
+* Match-ending rules are explicit in `src/game/matchRules.ts`.
+  * Casual play currently uses first-to-7 win-by-1 to preserve existing behavior.
+  * `gameplay.match.rankedWinBy` records the intended ranked win-by-2 setting for the future ranked rules pass without changing current casual/private multiplayer rooms.
+  * The HUD reads `matchRuleLabel()` rather than hard-coding the score target.
 * Default gameplay pace is owned by `physics.baseSpeed` in `src/config.ts`, and `createBallState()` copies it into the serializable ball model.
 * Local practice automatically lets the bot serve after `gameplay.autoBotServeDelaySeconds` when the bot is the serving side. This is a local practice presentation/control behavior; authoritative online bot rooms already queue server-side bot serve input inside the room tick loop.
 * The bot remains deterministic and tick-based through `GameSimulation.createBotInput(tick, player)`, which keeps practice mode available while matching the future server-authoritative input shape. The optional player argument lets headless probes run mirrored bot-vs-bot matches.
   * Bot wall-intersection prediction is cached by shot id and invalidated on reset, serve, paddle hit, or authoritative snapshot replacement, avoiding a 320-step trajectory replay every fixed tick during the same incoming shot.
+  * Bot profile config exposes named striker/counter personality settings. The current default uses the striker profile symmetrically for mirrored balance, aiming returns away from the opponent with a deliberate spin lane rather than only centering on the predicted impact.
 * `npm run verify:simulation` compiles only the shared game modules into a temporary Node/CommonJS output under `artifacts/sim-check` and runs a deterministic replay comparison across two simulations.
 * `npm run verify:physics` runs focused helper and shared-behavior assertions for wall bounds, corner response, serve/rally launch spin, and deterministic bot prediction without adding a separate test framework.
 * `npm run verify:balance` runs a headless competitive-core check: bot-vs-bot rally distribution plus a 30 second perfect-tracking probe. The default is 120 matches for local speed; set `BALANCE_MATCHES=1000` for the deeper audit run.
