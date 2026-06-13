@@ -1,6 +1,5 @@
-import * as THREE from "three";
-
 import { physics } from "../config";
+import { lengthVec2, lengthVec3 } from "../game/vector";
 import type { HudElements } from "../dom";
 import type { Ball, GameState } from "../types";
 
@@ -12,8 +11,8 @@ export class HudPresenter {
     this.elements.botScore.textContent = `${state.botScore}`;
     this.elements.rallyText.textContent = state.winner || `RALLY ${state.rally}`;
     this.elements.statusText.textContent = state.lastScorer || "FIRST TO 7";
-    this.elements.spinMeter.value = THREE.MathUtils.clamp(ball.spin.length() / physics.maxSpin, 0, 1);
-    this.elements.paceMeter.value = THREE.MathUtils.clamp((ball.vel.length() - 8.6) / 7.4, 0, 1);
+    this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
+    this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !state.serving && !state.winner);
 
     if (state.winner) {

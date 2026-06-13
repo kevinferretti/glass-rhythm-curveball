@@ -1,70 +1,113 @@
-import * as THREE from "three";
-
 import { arena, physics } from "../config";
-import { colors } from "../rendering/colors";
-import type { Ball, GameState, Paddle, ServerDirection } from "../types";
+import {
+  cloneBallSnapshot,
+  createInitialGameModel,
+  type GameModel,
+  type PaddleState,
+  type PlayerIndex,
+  type PlayerInput,
+  type ServerDirection,
+  type SimulationEvent,
+} from "./state";
+import {
+  addScaledVec3,
+  clamp,
+  clampLengthVec2,
+  cloneVec2,
+  cloneVec3,
+  copyVec2,
+  lengthSqVec2,
+  lengthVec2,
+  lengthVec3,
+  lerp,
+  multiplyVec2,
+  normalizeVec2,
+  setLengthVec2,
+  setVec2,
+  setVec3,
+  subVec2,
+  vec2,
+} from "./vector";
 import { applyArenaBounds, clampTransverseVelocity, cornerFactor, smoothRamp } from "./physics";
 
-export type SimulationEffects = {
-  makePulse: (z: number, color: THREE.ColorRepresentation, maxScale?: number, duration?: number) => void;
-  clearTrail: () => void;
-};
+const botTickSeconds = 1 / 120;
 
 export class GameSimulation {
-  readonly state: GameState = {
-    playerScore: 0,
-    botScore: 0,
-    rally: 0,
-    serving: true,
-    server: 1,
-    winner: "",
-    lastScorer: "",
-  };
+  readonly model: GameModel;
 
-  constructor(
-    readonly player: Paddle,
-    readonly bot: Paddle,
-    readonly ball: Ball,
-    private readonly effects: SimulationEffects,
-  ) {}
+  constructor(model: GameModel = createInitialGameModel()) {
+    this.model = model;
+  }
+
+  get state() {
+    return this.model.state;
+  }
+
+  get player() {
+    return this.model.player;
+  }
+
+  get bot() {
+    return this.model.bot;
+  }
+
+  get ball() {
+    return this.model.ball;
+  }
 
   restartMatch() {
+    const events: SimulationEvent[] = [];
     this.state.playerScore = 0;
     this.state.botScore = 0;
     this.state.winner = "";
+    this.state.lastScorer = "";
     this.state.server = 1;
-    this.resetBall();
+    this.resetBallInto(events);
+    return events;
   }
 
   resetBall() {
-    this.state.rally = 0;
-    this.state.serving = true;
-    const server = this.getServingPaddle();
-    this.ball.pos.set(server.pos.x, server.pos.y, this.getServeBallZ());
-    this.ball.vel.set(0, 0, 0);
-    this.ball.spin.set(0, 0);
-    this.ball.spinAge = 0;
-    this.effects.clearTrail();
+    const events: SimulationEvent[] = [];
+    this.resetBallInto(events);
+    return events;
   }
 
   serve() {
-    if (this.state.winner) return;
-    this.state.serving = false;
-    const dir = this.state.server;
-    const server = this.getServingPaddle();
-    this.ball.pos.set(server.pos.x, server.pos.y, this.getServeBallZ());
-    this.launchBall(dir, new THREE.Vector2(0, 0), server.recentSwipe, this.ball.baseSpeed + 0.15);
-    this.effects.makePulse(dir === 1 ? this.player.z : this.bot.z, dir === 1 ? colors.cyan : colors.amber, 6.2, 0.72);
+    const events: SimulationEvent[] = [];
+    this.serveInto(events);
+    return events;
   }
 
-  updateFixed(dt: number, pointerActive: boolean, now: number) {
-    this.updatePlayer(dt, pointerActive);
-    this.updateBot(dt, now);
-    this.updateBall(dt);
+  updateFixed(dt: number, inputs: readonly [PlayerInput, PlayerInput], tick: number) {
+    const events: SimulationEvent[] = [];
+    this.updatePaddle(this.player, inputs[0], dt);
+    this.updatePaddle(this.bot, inputs[1], dt);
+    this.handleActions(inputs, events);
+    this.updateBall(dt, events);
+    return events;
+  }
+
+  createBotInput(tick: number): PlayerInput {
+    const predicted = this.predictBallAtBotWall();
+    const calmTime = tick * botTickSeconds;
+    const calmTarget = vec2(Math.sin(calmTime * 0.42) * 0.55, Math.cos(calmTime * 0.37) * 0.55);
+    const target = this.ball.vel.z > 0 ? vec2(predicted.x * 0.84, predicted.y * 0.84) : calmTarget;
+    const maxSpeed = lerp(7.8, 12.6, clamp(this.state.rally / 12, 0, 1));
+    return {
+      targetX: target.x,
+      targetY: target.y,
+      pointerActive: true,
+      actionPressed: false,
+      maxSpeed,
+    };
   }
 
   getServingPaddle() {
     return this.state.server === 1 ? this.player : this.bot;
+  }
+
+  getServingPlayerIndex(): PlayerIndex {
+    return this.state.server === 1 ? 0 : 1;
   }
 
   getServeBallZ() {
@@ -76,78 +119,157 @@ export class GameSimulation {
     return [arena.width / 2 - paddle.size / 2 - 0.08, arena.height / 2 - paddle.size / 2 - 0.08];
   }
 
-  private scorePoint(playerWon: boolean) {
+  private handleActions(inputs: readonly [PlayerInput, PlayerInput], events: SimulationEvent[]) {
+    const anyAction = inputs.some((input) => input.actionPressed);
+    if (this.state.winner) {
+      if (anyAction) {
+        this.state.playerScore = 0;
+        this.state.botScore = 0;
+        this.state.winner = "";
+        this.state.lastScorer = "";
+        this.state.server = 1;
+        this.resetBallInto(events);
+      }
+      return;
+    }
+
+    if (!this.state.serving) return;
+
+    const servingIndex = this.getServingPlayerIndex();
+    if (inputs[servingIndex].actionPressed) {
+      this.serveInto(events);
+    }
+  }
+
+  private resetBallInto(events: SimulationEvent[]) {
+    this.state.rally = 0;
+    this.state.serving = true;
+    this.positionBallForServe();
+    setVec3(this.ball.vel, 0, 0, 0);
+    setVec2(this.ball.spin, 0, 0);
+    this.ball.spinAge = 0;
+    events.push({ type: "trailCleared" }, { type: "ballReset", server: this.state.server, ball: cloneBallSnapshot(this.ball) });
+  }
+
+  private serveInto(events: SimulationEvent[]) {
+    if (this.state.winner || !this.state.serving) return;
+    this.state.serving = false;
+    const dir = this.state.server;
+    const server = this.getServingPaddle();
+    this.positionBallForServe();
+    this.launchBall(dir, vec2(0, 0), server.recentSwipe, this.ball.baseSpeed + 0.15);
+    events.push(
+      {
+        type: "serve",
+        player: this.getServingPlayerIndex(),
+        direction: dir,
+        ball: cloneBallSnapshot(this.ball),
+      },
+      {
+        type: "pulse",
+        z: dir === 1 ? this.player.z : this.bot.z,
+        color: dir === 1 ? "cyan" : "amber",
+        maxScale: 6.2,
+        duration: 0.72,
+      },
+    );
+  }
+
+  private positionBallForServe() {
+    const server = this.getServingPaddle();
+    setVec3(this.ball.pos, server.pos.x, server.pos.y, this.getServeBallZ());
+  }
+
+  private scorePoint(playerWon: boolean, events: SimulationEvent[]) {
     if (playerWon) {
       this.state.playerScore += 1;
       this.state.lastScorer = "YOU SCORED";
       this.state.server = -1;
-      this.effects.makePulse(this.bot.z, colors.cyan, 9.6, 0.95);
+      events.push({
+        type: "pulse",
+        z: this.bot.z,
+        color: "cyan",
+        maxScale: 9.6,
+        duration: 0.95,
+      });
     } else {
       this.state.botScore += 1;
       this.state.lastScorer = "BOT SCORED";
       this.state.server = 1;
-      this.effects.makePulse(this.player.z, colors.amber, 9.6, 0.95);
+      events.push({
+        type: "pulse",
+        z: this.player.z,
+        color: "amber",
+        maxScale: 9.6,
+        duration: 0.95,
+      });
     }
 
+    const scorer: PlayerIndex = playerWon ? 0 : 1;
+    events.push({ type: "score", scorer, playerScore: this.state.playerScore, botScore: this.state.botScore });
+
     if (this.state.playerScore >= 7 || this.state.botScore >= 7) {
-      this.state.winner = this.state.playerScore > this.state.botScore ? "MATCH WON" : "MATCH LOST";
+      const winner: PlayerIndex = this.state.playerScore > this.state.botScore ? 0 : 1;
+      this.state.winner = winner === 0 ? "MATCH WON" : "MATCH LOST";
       this.state.serving = true;
-      const server = this.getServingPaddle();
-      this.ball.pos.set(server.pos.x, server.pos.y, this.getServeBallZ());
-      this.ball.vel.set(0, 0, 0);
-      this.ball.spin.set(0, 0);
+      this.positionBallForServe();
+      setVec3(this.ball.vel, 0, 0, 0);
+      setVec2(this.ball.spin, 0, 0);
       this.ball.spinAge = 0;
+      events.push({ type: "matchEnd", winner });
       return;
     }
 
-    this.resetBall();
+    this.resetBallInto(events);
   }
 
-  private launchBall(outgoingDirection: ServerDirection, offset: THREE.Vector2, swipe: THREE.Vector2, basePace: number) {
-    const rawSwipe = swipe.clone();
-    const rawSwipeSpeed = rawSwipe.length();
+  private launchBall(outgoingDirection: ServerDirection, offset: { x: number; y: number }, swipe: { x: number; y: number }, basePace: number) {
+    const rawSwipe = cloneVec2(swipe);
+    const rawSwipeSpeed = lengthVec2(rawSwipe);
     const swipeSpeed = Math.min(rawSwipeSpeed, physics.maxSwipeForSpin);
     const spinPower = smoothRamp(swipeSpeed, physics.minSwipeForSpin, physics.fullSwipeForSpin);
-    const spinDirection = rawSwipeSpeed > 0.001 ? rawSwipe.normalize() : new THREE.Vector2(0, 0);
+    const spinDirection = rawSwipeSpeed > 0.001 ? normalizeVec2(rawSwipe) : vec2(0, 0);
     const cornerAim = cornerFactor(offset.x, offset.y, physics.cornerAimSofteningStart);
-    const aimOffset = offset.clone().multiplyScalar(1 - cornerAim * physics.cornerAimDamping);
-    const launch = aimOffset
-      .clone()
-      .multiplyScalar(physics.aimStrength)
-      .add(spinDirection.clone().multiplyScalar(spinPower * physics.swipeLaunchInfluence));
-    launch.clampLength(0, physics.maxTransverseSpeed);
+    const aimDamping = 1 - cornerAim * physics.cornerAimDamping;
+    const launch = vec2(
+      offset.x * aimDamping * physics.aimStrength + spinDirection.x * spinPower * physics.swipeLaunchInfluence,
+      offset.y * aimDamping * physics.aimStrength + spinDirection.y * spinPower * physics.swipeLaunchInfluence,
+    );
+    clampLengthVec2(launch, 0, physics.maxTransverseSpeed);
 
-    const pace = THREE.MathUtils.clamp(basePace + spinPower * 0.9, physics.minForwardSpeed, physics.maxPace);
+    const pace = clamp(basePace + spinPower * 0.9, physics.minForwardSpeed, physics.maxPace);
+    const launchLengthSq = lengthSqVec2(launch);
 
     this.ball.vel.x = launch.x;
     this.ball.vel.y = launch.y;
-    this.ball.vel.z = outgoingDirection * Math.max(physics.minForwardSpeed, Math.sqrt(Math.max(pace * pace - launch.lengthSq(), physics.minForwardSpeed ** 2)));
-    this.ball.spin.copy(spinDirection).multiplyScalar(spinPower * physics.maxSpin);
+    this.ball.vel.z = outgoingDirection * Math.max(physics.minForwardSpeed, Math.sqrt(Math.max(pace * pace - launchLengthSq, physics.minForwardSpeed ** 2)));
+    setVec2(this.ball.spin, spinDirection.x * spinPower * physics.maxSpin, spinDirection.y * spinPower * physics.maxSpin);
     this.ball.spinAge = 0;
   }
 
-  private hitPaddle(paddle: Paddle, outgoingDirection: ServerDirection) {
+  private hitPaddle(paddle: PaddleState, player: PlayerIndex, outgoingDirection: ServerDirection, events: SimulationEvent[]) {
     const half = paddle.size / 2 + this.ball.radius * 0.72;
     const dx = this.ball.pos.x - paddle.pos.x;
     const dy = this.ball.pos.y - paddle.pos.y;
     if (Math.abs(dx) > half || Math.abs(dy) > half) {
-      this.scorePoint(outgoingDirection === -1);
+      this.scorePoint(outgoingDirection === -1, events);
       return;
     }
 
-    const offset = new THREE.Vector2(dx / half, dy / half);
-    this.launchBall(outgoingDirection, offset, paddle.vel, this.ball.vel.length() + 0.34 + this.state.rally * 0.055);
+    const offset = vec2(dx / half, dy / half);
+    this.launchBall(outgoingDirection, offset, paddle.vel, lengthVec3(this.ball.vel) + 0.34 + this.state.rally * 0.055);
     this.state.rally += 1;
+    events.push({ type: "paddleHit", player, direction: outgoingDirection, ball: cloneBallSnapshot(this.ball) });
   }
 
-  private updateBall(dt: number) {
+  private updateBall(dt: number, events: SimulationEvent[]) {
     if (this.state.serving || this.state.winner) {
       const server = this.getServingPaddle();
       const serveZ = this.getServeBallZ();
       this.ball.pos.x += (server.pos.x - this.ball.pos.x) * 0.16;
       this.ball.pos.y += (server.pos.y - this.ball.pos.y) * 0.16;
       this.ball.pos.z += (serveZ - this.ball.pos.z) * 0.08;
-      this.ball.spin.set(0, 0);
+      setVec2(this.ball.spin, 0, 0);
       this.ball.spinAge = 0;
       return;
     }
@@ -155,86 +277,82 @@ export class GameSimulation {
     const earlyCurve = 1 + (physics.curveEarlyBoost - 1) * (1 - smoothRamp(this.ball.spinAge, 0, physics.curveEarlyWindow));
     this.ball.vel.x += this.ball.spin.x * physics.curveStrength * earlyCurve * dt;
     this.ball.vel.y += this.ball.spin.y * physics.curveStrength * earlyCurve * dt;
-    this.ball.spin.multiplyScalar(Math.exp(-physics.spinDecayRate * dt));
+    multiplyVec2(this.ball.spin, Math.exp(-physics.spinDecayRate * dt));
     this.ball.spinAge += dt;
 
     clampTransverseVelocity(this.ball.vel);
-
-    this.ball.pos.addScaledVector(this.ball.vel, dt);
+    addScaledVec3(this.ball.pos, this.ball.vel, dt);
 
     const limitX = arena.width / 2 - this.ball.radius;
     const limitY = arena.height / 2 - this.ball.radius;
     applyArenaBounds(this.ball.pos, this.ball.vel, this.ball.spin, limitX, limitY, (axis, z) => {
-      this.effects.makePulse(z, axis === "x" ? colors.cyanDim : colors.amberDim, 4.4, 0.42);
+      events.push({ type: "wallBounce", axis, z });
     });
 
     if (this.ball.vel.z < 0 && this.ball.pos.z - this.ball.radius <= this.player.z) {
       this.ball.pos.z = this.player.z + this.ball.radius;
-      this.hitPaddle(this.player, 1);
+      this.hitPaddle(this.player, 0, 1, events);
     } else if (this.ball.vel.z > 0 && this.ball.pos.z + this.ball.radius >= this.bot.z) {
       this.ball.pos.z = this.bot.z - this.ball.radius;
-      this.hitPaddle(this.bot, -1);
+      this.hitPaddle(this.bot, 1, -1, events);
     }
   }
 
-  private updatePlayer(dt: number, pointerActive: boolean) {
-    this.player.prev.copy(this.player.pos);
-    if (pointerActive) {
-      this.player.pos.copy(this.player.target);
+  private updatePaddle(paddle: PaddleState, input: PlayerInput, dt: number) {
+    copyVec2(paddle.prev, paddle.pos);
+    const [limitX, limitY] = this.getPaddleLimit(paddle);
+    setVec2(paddle.target, clamp(input.targetX, -limitX, limitX), clamp(input.targetY, -limitY, limitY));
+
+    if (input.maxSpeed !== undefined) {
+      const diff = subVec2(vec2(), paddle.target, paddle.pos);
+      const maxDistance = Math.max(input.maxSpeed, 0) * dt;
+      if (lengthVec2(diff) > maxDistance) {
+        setLengthVec2(diff, maxDistance);
+      }
+      paddle.pos.x += diff.x;
+      paddle.pos.y += diff.y;
+    } else if (input.pointerActive) {
+      copyVec2(paddle.pos, paddle.target);
     } else {
       const follow = 7;
-      this.player.pos.x += (this.player.target.x - this.player.pos.x) * (1 - Math.exp(-follow * dt));
-      this.player.pos.y += (this.player.target.y - this.player.pos.y) * (1 - Math.exp(-follow * dt));
+      const amount = 1 - Math.exp(-follow * dt);
+      paddle.pos.x += (paddle.target.x - paddle.pos.x) * amount;
+      paddle.pos.y += (paddle.target.y - paddle.pos.y) * amount;
     }
-    this.clampPaddle(this.player);
-    this.player.vel.copy(this.player.pos).sub(this.player.prev).divideScalar(Math.max(dt, 0.0001));
-    this.updateRecentSwipe(this.player, dt);
+
+    this.clampPaddle(paddle);
+    setVec2(paddle.vel, (paddle.pos.x - paddle.prev.x) / Math.max(dt, 0.0001), (paddle.pos.y - paddle.prev.y) / Math.max(dt, 0.0001));
+    this.updateRecentSwipe(paddle, dt);
   }
 
-  private updateBot(dt: number, now: number) {
-    this.bot.prev.copy(this.bot.pos);
-    const predicted = this.predictBallAtBotWall();
-    const calmTarget = new THREE.Vector2(Math.sin(now * 0.00042) * 0.55, Math.cos(now * 0.00037) * 0.55);
-    const target = this.ball.vel.z > 0 ? predicted.multiplyScalar(0.84) : calmTarget;
-    const maxSpeed = THREE.MathUtils.lerp(7.8, 12.6, THREE.MathUtils.clamp(this.state.rally / 12, 0, 1));
-    const diff = target.sub(this.bot.pos);
-    if (diff.length() > maxSpeed * dt) {
-      diff.setLength(maxSpeed * dt);
-    }
-    this.bot.pos.add(diff);
-    this.clampPaddle(this.bot);
-    this.bot.vel.copy(this.bot.pos).sub(this.bot.prev).divideScalar(Math.max(dt, 0.0001));
-    this.updateRecentSwipe(this.bot, dt);
-  }
-
-  private clampPaddle(paddle: Paddle) {
+  private clampPaddle(paddle: PaddleState) {
     const [limitX, limitY] = this.getPaddleLimit(paddle);
-    paddle.pos.x = THREE.MathUtils.clamp(paddle.pos.x, -limitX, limitX);
-    paddle.pos.y = THREE.MathUtils.clamp(paddle.pos.y, -limitY, limitY);
+    paddle.pos.x = clamp(paddle.pos.x, -limitX, limitX);
+    paddle.pos.y = clamp(paddle.pos.y, -limitY, limitY);
   }
 
-  private updateRecentSwipe(paddle: Paddle, dt: number) {
-    const currentSpeed = paddle.vel.length();
-    const recentSpeed = paddle.recentSwipe.length();
+  private updateRecentSwipe(paddle: PaddleState, dt: number) {
+    const currentSpeed = lengthVec2(paddle.vel);
+    const recentSpeed = lengthVec2(paddle.recentSwipe);
     if (currentSpeed > recentSpeed || currentSpeed > physics.minSwipeForSpin) {
-      paddle.recentSwipe.copy(paddle.vel);
+      copyVec2(paddle.recentSwipe, paddle.vel);
     } else {
-      paddle.recentSwipe.multiplyScalar(Math.exp(-physics.recentSwipeDecayRate * dt));
+      multiplyVec2(paddle.recentSwipe, Math.exp(-physics.recentSwipeDecayRate * dt));
     }
 
-    if (paddle.recentSwipe.lengthSq() < 0.01) {
-      paddle.recentSwipe.set(0, 0);
+    if (lengthSqVec2(paddle.recentSwipe) < 0.01) {
+      setVec2(paddle.recentSwipe, 0, 0);
     }
   }
 
   private predictBallAtBotWall() {
     if (this.ball.vel.z <= 0.01) {
-      return new THREE.Vector2(0, 0);
+      return vec2(0, 0);
     }
 
-    const pos = this.ball.pos.clone();
-    const vel = this.ball.vel.clone();
-    const spin = this.ball.spin.clone();
+    const pos = cloneVec3(this.ball.pos);
+    const vel = cloneVec3(this.ball.vel);
+    const spin = cloneVec2(this.ball.spin);
     const limitX = arena.width / 2 - this.ball.radius;
     const limitY = arena.height / 2 - this.ball.radius;
     let spinAge = this.ball.spinAge;
@@ -244,19 +362,18 @@ export class GameSimulation {
       const earlyCurve = 1 + (physics.curveEarlyBoost - 1) * (1 - smoothRamp(spinAge, 0, physics.curveEarlyWindow));
       vel.x += spin.x * physics.curveStrength * earlyCurve * step;
       vel.y += spin.y * physics.curveStrength * earlyCurve * step;
-      spin.multiplyScalar(Math.exp(-physics.spinDecayRate * step));
+      multiplyVec2(spin, Math.exp(-physics.spinDecayRate * step));
       spinAge += step;
 
       clampTransverseVelocity(vel);
-
-      pos.addScaledVector(vel, step);
+      addScaledVec3(pos, vel, step);
       applyArenaBounds(pos, vel, spin, limitX, limitY);
 
       if (pos.z + this.ball.radius >= this.bot.z) {
-        return new THREE.Vector2(pos.x, pos.y);
+        return vec2(pos.x, pos.y);
       }
     }
 
-    return new THREE.Vector2(pos.x, pos.y);
+    return vec2(pos.x, pos.y);
   }
 }

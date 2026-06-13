@@ -1,11 +1,10 @@
-import * as THREE from "three";
-
 import { physics } from "../config";
+import { clamp, type Vec2, type Vec3 } from "./vector";
 
 export type WallPulseEmitter = (axis: "x" | "y", z: number) => void;
 
 export function smoothRamp(value: number, min: number, max: number) {
-  const t = THREE.MathUtils.clamp((value - min) / (max - min), 0, 1);
+  const t = clamp((value - min) / (max - min), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
@@ -13,7 +12,7 @@ export function cornerFactor(xRatio: number, yRatio: number, start: number) {
   return smoothRamp(Math.min(Math.abs(xRatio), Math.abs(yRatio)), start, 1);
 }
 
-export function clampTransverseVelocity(vel: THREE.Vector3) {
+export function clampTransverseVelocity(vel: Vec3) {
   const transverseSpeed = Math.hypot(vel.x, vel.y);
   if (transverseSpeed > physics.maxTransverseSpeed) {
     const scale = physics.maxTransverseSpeed / transverseSpeed;
@@ -23,9 +22,9 @@ export function clampTransverseVelocity(vel: THREE.Vector3) {
 }
 
 export function applyArenaBounds(
-  pos: THREE.Vector3,
-  vel: THREE.Vector3,
-  spin: THREE.Vector2,
+  pos: Vec3,
+  vel: Vec3,
+  spin: Vec2,
   limitX: number,
   limitY: number,
   emitWallPulse?: WallPulseEmitter,
@@ -64,14 +63,16 @@ export function applyArenaBounds(
   const escape = cornerFactor(pos.x / limitX, pos.y / limitY, physics.cornerEscapeStart);
   if (escape <= 0) return;
 
-  const towardCenter = new THREE.Vector2(-Math.sign(pos.x), -Math.sign(pos.y));
-  if (towardCenter.lengthSq() > 0) {
-    towardCenter.normalize().multiplyScalar(physics.cornerEscapeImpulse * escape);
-    vel.x += towardCenter.x;
-    vel.y += towardCenter.y;
+  const towardCenter = { x: -Math.sign(pos.x), y: -Math.sign(pos.y) };
+  const towardCenterLength = Math.hypot(towardCenter.x, towardCenter.y);
+  if (towardCenterLength > 0) {
+    const scale = (physics.cornerEscapeImpulse * escape) / towardCenterLength;
+    vel.x += towardCenter.x * scale;
+    vel.y += towardCenter.y * scale;
   }
 
-  const spinDamp = THREE.MathUtils.lerp(1, physics.cornerSpinDamping, escape);
-  spin.multiplyScalar(spinDamp);
+  const spinDamp = 1 + (physics.cornerSpinDamping - 1) * escape;
+  spin.x *= spinDamp;
+  spin.y *= spinDamp;
   clampTransverseVelocity(vel);
 }

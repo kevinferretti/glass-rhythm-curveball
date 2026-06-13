@@ -44,12 +44,12 @@ export function installCurveballDebug(simulation: GameSimulation, view: GameScen
         paddleLimit,
         screen: {
           viewport: [window.innerWidth, window.innerHeight],
-          nearGoal: view.nearGoalScreenBounds(),
+          nearGoal: view.nearGoalScreenBounds(simulation.player),
           paddleAtLimits: {
-            top: view.paddleScreenBoundsAt(0, paddleLimit[1]),
-            bottom: view.paddleScreenBoundsAt(0, -paddleLimit[1]),
-            left: view.paddleScreenBoundsAt(-paddleLimit[0], 0),
-            right: view.paddleScreenBoundsAt(paddleLimit[0], 0),
+            top: view.paddleScreenBoundsAt(0, paddleLimit[1], simulation.player),
+            bottom: view.paddleScreenBoundsAt(0, -paddleLimit[1], simulation.player),
+            left: view.paddleScreenBoundsAt(-paddleLimit[0], 0, simulation.player),
+            right: view.paddleScreenBoundsAt(paddleLimit[0], 0, simulation.player),
           },
         },
       };

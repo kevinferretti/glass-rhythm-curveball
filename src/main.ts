@@ -9,23 +9,12 @@ import { HudPresenter } from "./ui/HudPresenter";
 
 const dom = getGameDom();
 const view = new GameScene(dom.canvas);
-const simulation = new GameSimulation(view.player, view.bot, view.ball, {
-  makePulse: (z, color, maxScale, duration) => view.makePulse(z, color, maxScale, duration),
-  clearTrail: () => view.clearTrail(),
-});
+const simulation = new GameSimulation();
 const hud = new HudPresenter(dom.hud);
 
-simulation.resetBall();
+view.applySimulationEvents(simulation.resetBall());
 
-const pointer = new PointerController(view.camera, simulation.player, () => {
-  if (simulation.state.winner) {
-    simulation.restartMatch();
-    return;
-  }
-  if (simulation.state.serving) {
-    simulation.serve();
-  }
-});
+const pointer = new PointerController(view.camera);
 pointer.start();
 
 function resize() {
@@ -37,6 +26,7 @@ installCurveballDebug(simulation, view);
 
 let accumulator = 0;
 let previous = performance.now();
+let tick = 0;
 const fixedDt = 1 / 120;
 
 function frame(now: number) {
@@ -45,8 +35,15 @@ function frame(now: number) {
   accumulator += frameDt;
 
   while (accumulator >= fixedDt) {
-    simulation.updateFixed(fixedDt, pointer.active, now);
+    const playerInput = pointer.consumeInput();
+    const botInput = simulation.createBotInput(tick);
+    if (simulation.state.serving && simulation.state.server === -1 && playerInput.actionPressed) {
+      botInput.actionPressed = true;
+    }
+    const events = simulation.updateFixed(fixedDt, [playerInput, botInput], tick);
+    view.applySimulationEvents(events);
     accumulator -= fixedDt;
+    tick += 1;
   }
 
   view.updateVisuals(frameDt, simulation, now);

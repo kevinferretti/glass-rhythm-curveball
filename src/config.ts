@@ -11,6 +11,11 @@ export const cameraRig = {
   targetWidthFill: 0.92,
 };
 
+export const paddles = {
+  size: 2.05,
+  wallInset: 0.08,
+};
+
 export const physics = {
   aimStrength: 3.15,
   swipeLaunchInfluence: 0.42,

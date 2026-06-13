@@ -4,15 +4,23 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
-import { arena, cameraRig, physics } from "../config";
-import type { Ball, GameState, Paddle, Pulse, ScreenBounds } from "../types";
+import { arena, cameraRig, paddles, physics } from "../config";
+import type { BallState, GameState, PaddleState, SimulationEvent, SimulationPulseColor } from "../game/state";
+import { lengthVec2, lengthVec3, type Vec3 } from "../game/vector";
+import type { Pulse, ScreenBounds } from "../types";
 import { colors } from "./colors";
 
 type VisualContext = {
   state: Pick<GameState, "serving" | "winner">;
-  ball: Ball;
-  player: Paddle;
-  bot: Paddle;
+  ball: BallState;
+  player: PaddleState;
+  bot: PaddleState;
+};
+
+type PaddleVisual = {
+  group: THREE.Group;
+  fill: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshPhysicalMaterial>;
+  rim: THREE.LineSegments<THREE.EdgesGeometry<THREE.PlaneGeometry>, THREE.LineBasicMaterial>;
 };
 
 function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number) {
@@ -25,6 +33,17 @@ function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number) {
   });
 }
 
+function toThreeVector3(value: Vec3) {
+  return new THREE.Vector3(value.x, value.y, value.z);
+}
+
+function simulationColor(color: SimulationPulseColor): THREE.ColorRepresentation {
+  if (color === "cyan") return colors.cyan;
+  if (color === "amber") return colors.amber;
+  if (color === "cyanDim") return colors.cyanDim;
+  return colors.amberDim;
+}
+
 export class GameScene {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -33,12 +52,12 @@ export class GameScene {
   readonly bloomPass: UnrealBloomPass;
   readonly rails = new THREE.Group();
   readonly pulses: Pulse[] = [];
-  readonly player: Paddle;
-  readonly bot: Paddle;
-  readonly ball: Ball;
 
   private readonly keyLight: THREE.PointLight;
   private readonly farLight: THREE.PointLight;
+  private readonly playerPaddle: PaddleVisual;
+  private readonly botPaddle: PaddleVisual;
+  private readonly ballMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshPhysicalMaterial>;
   private readonly trailPoints: THREE.Vector3[] = [];
   private readonly trailGeometry: THREE.BufferGeometry;
   private readonly trailMaterial: THREE.LineBasicMaterial;
@@ -87,36 +106,29 @@ export class GameScene {
     this.scene.add(this.farLight);
 
     this.buildArena();
-    this.player = this.makePaddle(colors.cyan, -arena.wallZ + 0.08, 2.05);
-    this.bot = this.makePaddle(colors.amber, arena.wallZ - 0.08, 2.05);
+    this.playerPaddle = this.makePaddle(colors.cyan, -arena.wallZ + paddles.wallInset, paddles.size);
+    this.botPaddle = this.makePaddle(colors.amber, arena.wallZ - paddles.wallInset, paddles.size);
 
-    this.ball = {
-      mesh: new THREE.Mesh(
-        new THREE.SphereGeometry(0.2, 34, 18),
-        new THREE.MeshPhysicalMaterial({
-          color: "#f4ffff",
-          emissive: "#baffff",
-          emissiveIntensity: 2.4,
-          roughness: 0.08,
-          metalness: 0,
-          clearcoat: 1,
-          clearcoatRoughness: 0.08,
-        }),
-      ),
-      radius: 0.2,
-      pos: new THREE.Vector3(0, 0, -4.5),
-      vel: new THREE.Vector3(0, 0, 0),
-      spin: new THREE.Vector2(0, 0),
-      spinAge: 0,
-      baseSpeed: 10.4,
-    };
-    this.scene.add(this.ball.mesh);
+    this.ballMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 34, 18),
+      new THREE.MeshPhysicalMaterial({
+        color: "#f4ffff",
+        emissive: "#baffff",
+        emissiveIntensity: 2.4,
+        roughness: 0.08,
+        metalness: 0,
+        clearcoat: 1,
+        clearcoatRoughness: 0.08,
+      }),
+    );
+    this.scene.add(this.ballMesh);
 
-    this.trailGeometry = new THREE.BufferGeometry().setFromPoints([this.ball.pos.clone(), this.ball.pos.clone()]);
+    const initialBallPoint = new THREE.Vector3(0, 0, -arena.wallZ + paddles.wallInset + physics.serveBallOffset);
+    this.trailGeometry = new THREE.BufferGeometry().setFromPoints([initialBallPoint, initialBallPoint]);
     this.trailMaterial = makeLineMaterial("#6bf2ff", 0.75);
     this.scene.add(new THREE.Line(this.trailGeometry, this.trailMaterial));
 
-    this.waveGeometry = new THREE.BufferGeometry().setFromPoints([this.ball.pos.clone(), this.ball.pos.clone()]);
+    this.waveGeometry = new THREE.BufferGeometry().setFromPoints([initialBallPoint, initialBallPoint]);
     this.waveMaterial = makeLineMaterial("#ffcf7a", 0.48);
     this.scene.add(new THREE.Line(this.waveGeometry, this.waveMaterial));
 
@@ -155,6 +167,18 @@ export class GameScene {
     this.trailPoints.length = 0;
   }
 
+  applySimulationEvents(events: readonly SimulationEvent[]) {
+    for (const event of events) {
+      if (event.type === "trailCleared") {
+        this.clearTrail();
+      } else if (event.type === "pulse") {
+        this.makePulse(event.z, simulationColor(event.color), event.maxScale, event.duration);
+      } else if (event.type === "wallBounce") {
+        this.makePulse(event.z, event.axis === "x" ? colors.cyanDim : colors.amberDim, 4.4, 0.42);
+      }
+    }
+  }
+
   makePulse(z: number, color: THREE.ColorRepresentation, maxScale = 8.7, duration = 0.78) {
     const material = new THREE.MeshBasicMaterial({
       color,
@@ -171,14 +195,14 @@ export class GameScene {
   }
 
   updateVisuals(dt: number, context: VisualContext, now: number) {
-    this.updatePaddleMesh(context.player);
-    this.updatePaddleMesh(context.bot);
-    context.ball.mesh.position.copy(context.ball.pos);
+    this.updatePaddleMesh(this.playerPaddle, context.player);
+    this.updatePaddleMesh(this.botPaddle, context.bot);
+    this.ballMesh.position.set(context.ball.pos.x, context.ball.pos.y, context.ball.pos.z);
     const nearAmount = this.getBallNearAmount(context.ball, context.player, context.bot);
     this.updateReadabilityCues(nearAmount, context, now);
-    const spinAmount = THREE.MathUtils.clamp(context.ball.spin.length() / physics.maxSpin, 0, 1);
-    const paceAmount = THREE.MathUtils.clamp((context.ball.vel.length() - 8.8) / 6.8, 0, 1);
-    const ballMaterial = context.ball.mesh.material;
+    const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
+    const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
+    const ballMaterial = this.ballMesh.material;
     ballMaterial.emissiveIntensity = THREE.MathUtils.lerp(1.7, 4.6, Math.max(spinAmount, paceAmount, nearAmount * 0.82));
 
     this.trailMaterial.opacity = THREE.MathUtils.lerp(0.42, 0.9, Math.max(paceAmount, nearAmount * 0.6));
@@ -197,24 +221,24 @@ export class GameScene {
     this.updatePulses(dt);
   }
 
-  nearGoalScreenBounds() {
+  nearGoalScreenBounds(player: PaddleState) {
     const halfWidth = arena.width / 2;
     const halfHeight = arena.height / 2;
     return this.screenBoundsFor([
-      new THREE.Vector3(-halfWidth, -halfHeight, this.player.z),
-      new THREE.Vector3(halfWidth, -halfHeight, this.player.z),
-      new THREE.Vector3(halfWidth, halfHeight, this.player.z),
-      new THREE.Vector3(-halfWidth, halfHeight, this.player.z),
+      new THREE.Vector3(-halfWidth, -halfHeight, player.z),
+      new THREE.Vector3(halfWidth, -halfHeight, player.z),
+      new THREE.Vector3(halfWidth, halfHeight, player.z),
+      new THREE.Vector3(-halfWidth, halfHeight, player.z),
     ]);
   }
 
-  paddleScreenBoundsAt(x: number, y: number) {
-    const half = this.player.size / 2;
+  paddleScreenBoundsAt(x: number, y: number, player: PaddleState) {
+    const half = player.size / 2;
     return this.screenBoundsFor([
-      new THREE.Vector3(x - half, y - half, this.player.z),
-      new THREE.Vector3(x + half, y - half, this.player.z),
-      new THREE.Vector3(x + half, y + half, this.player.z),
-      new THREE.Vector3(x - half, y + half, this.player.z),
+      new THREE.Vector3(x - half, y - half, player.z),
+      new THREE.Vector3(x + half, y - half, player.z),
+      new THREE.Vector3(x + half, y + half, player.z),
+      new THREE.Vector3(x - half, y + half, player.z),
     ]);
   }
 
@@ -334,7 +358,7 @@ export class GameScene {
     }
   }
 
-  private makePaddle(color: THREE.ColorRepresentation, z: number, size: number): Paddle {
+  private makePaddle(color: THREE.ColorRepresentation, z: number, size: number): PaddleVisual {
     const group = new THREE.Group();
     group.position.z = z;
 
@@ -372,22 +396,15 @@ export class GameScene {
       group,
       fill,
       rim,
-      pos: new THREE.Vector2(0, 0),
-      prev: new THREE.Vector2(0, 0),
-      vel: new THREE.Vector2(0, 0),
-      recentSwipe: new THREE.Vector2(0, 0),
-      target: new THREE.Vector2(0, 0),
-      size,
-      z,
     };
   }
 
-  private updatePaddleMesh(paddle: Paddle) {
-    paddle.group.position.x = paddle.pos.x;
-    paddle.group.position.y = paddle.pos.y;
-    const speedGlow = THREE.MathUtils.clamp(paddle.vel.length() / 26, 0, 1);
-    paddle.fill.material.opacity = THREE.MathUtils.lerp(0.24, 0.46, speedGlow);
-    paddle.rim.scale.setScalar(THREE.MathUtils.lerp(1, 1.035, speedGlow));
+  private updatePaddleMesh(visual: PaddleVisual, paddle: PaddleState) {
+    visual.group.position.x = paddle.pos.x;
+    visual.group.position.y = paddle.pos.y;
+    const speedGlow = THREE.MathUtils.clamp(lengthVec2(paddle.vel) / 26, 0, 1);
+    visual.fill.material.opacity = THREE.MathUtils.lerp(0.24, 0.46, speedGlow);
+    visual.rim.scale.setScalar(THREE.MathUtils.lerp(1, 1.035, speedGlow));
   }
 
   private updatePulses(dt: number) {
@@ -407,14 +424,14 @@ export class GameScene {
     }
   }
 
-  private updateTrail(ball: Ball, now: number) {
-    this.trailPoints.unshift(ball.pos.clone());
+  private updateTrail(ball: BallState, now: number) {
+    this.trailPoints.unshift(toThreeVector3(ball.pos));
     if (this.trailPoints.length > 38) {
       this.trailPoints.pop();
     }
     this.trailGeometry.setFromPoints(this.trailPoints);
 
-    const spinTrailAmount = THREE.MathUtils.clamp(ball.spin.length() / physics.maxSpin, 0, 1);
+    const spinTrailAmount = THREE.MathUtils.clamp(lengthVec2(ball.spin) / physics.maxSpin, 0, 1);
     const wavePoints = this.trailPoints.map((point, index) => {
       const t = index / Math.max(this.trailPoints.length - 1, 1);
       const normal = new THREE.Vector3(-ball.vel.y, ball.vel.x, 0);
@@ -427,7 +444,7 @@ export class GameScene {
     this.waveGeometry.setFromPoints(wavePoints);
   }
 
-  private getBallNearAmount(ball: Ball, player: Paddle, bot: Paddle) {
+  private getBallNearAmount(ball: BallState, player: PaddleState, bot: PaddleState) {
     return THREE.MathUtils.clamp(1 - (ball.pos.z - player.z) / (bot.z - player.z), 0, 1);
   }
 
@@ -458,19 +475,19 @@ export class GameScene {
     this.depthFrameMaterial.color.copy(this.depthColor);
     this.depthFrameMaterial.opacity = THREE.MathUtils.lerp(0.2, 0.78, Math.max(nearAmount * 0.65, timingPulse)) * breathingPulse;
 
-    const ballMaterial = context.ball.mesh.material;
+    const ballMaterial = this.ballMesh.material;
     ballMaterial.color.copy(this.depthColor);
     ballMaterial.emissive.copy(this.depthColor);
 
     this.trailMaterial.color.copy(this.depthColor);
 
-    const rimMaterial = context.player.rim.material as THREE.LineBasicMaterial;
+    const rimMaterial = this.playerPaddle.rim.material as THREE.LineBasicMaterial;
     const closePulse = timingPulse * (0.84 + Math.sin(now * 0.04) * 0.16);
     rimMaterial.color.copy(colors.cyan).lerp(colors.pearl, closePulse);
     rimMaterial.opacity = THREE.MathUtils.lerp(0.88, 1, closePulse);
-    context.player.rim.scale.setScalar(Math.max(context.player.rim.scale.x, 1 + closePulse * 0.1));
+    this.playerPaddle.rim.scale.setScalar(Math.max(this.playerPaddle.rim.scale.x, 1 + closePulse * 0.1));
 
-    context.player.fill.material.opacity = Math.max(context.player.fill.material.opacity, 0.28 + closePulse * 0.2);
+    this.playerPaddle.fill.material.opacity = Math.max(this.playerPaddle.fill.material.opacity, 0.28 + closePulse * 0.2);
   }
 
   private screenBoundsFor(points: THREE.Vector3[]): ScreenBounds {
