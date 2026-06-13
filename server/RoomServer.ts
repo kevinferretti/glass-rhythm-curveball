@@ -46,6 +46,7 @@ type PlayerSlot = {
   reconnectToken?: string;
   disconnectedAt?: number;
   cleanupTimer?: NodeJS.Timeout;
+  bot?: boolean;
 };
 
 type Room = {
@@ -74,7 +75,8 @@ function emptyQueuedInput(): QueuedInput {
 function roomPlayers(room: Room): RoomPlayer[] {
   return room.players.map((slot, index) => ({
     index: index as PlayerIndex,
-    connected: Boolean(slot.connection),
+    connected: Boolean(slot.connection || slot.bot),
+    kind: slot.bot ? "bot" : "human",
   }));
 }
 
@@ -108,7 +110,7 @@ function clearSlotCleanup(slot: PlayerSlot) {
 }
 
 function slotIsClaimed(slot: PlayerSlot) {
-  return Boolean(slot.connection || slot.reconnectToken);
+  return Boolean(slot.connection || slot.reconnectToken || slot.bot);
 }
 
 function serializeModel(model: GameModel) {
@@ -249,6 +251,8 @@ export class CurveballRoomServer {
   private handleMessage(client: ClientConnection, message: ClientMessage) {
     if (message.type === "createRoom") {
       this.createRoom(client);
+    } else if (message.type === "createBotRoom") {
+      this.createBotRoom(client);
     } else if (message.type === "joinRoom") {
       this.joinRoom(client, message.roomCode);
     } else if (message.type === "resumeRoom") {
@@ -303,6 +307,55 @@ export class CurveballRoomServer {
       events: initialEvents,
       model: serializeModel(room.simulation.model),
     });
+  }
+
+  private createBotRoom(client: ClientConnection) {
+    if (client.room) {
+      this.sendError(client, "already_in_room", "Client is already in a room.");
+      return;
+    }
+
+    const room: Room = {
+      code: this.createRoomCode(),
+      simulation: new GameSimulation(),
+      tick: 0,
+      players: [{ connection: client, reconnectToken: createReconnectToken() }, { bot: true }],
+      inputs: [emptyQueuedInput(), emptyQueuedInput()],
+    };
+    this.rooms.set(room.code, room);
+
+    client.room = room;
+    client.playerIndex = 0;
+    const initialEvents = room.simulation.resetBall();
+    client.sequence = 0;
+
+    this.send(client, "reliable", {
+      type: "roomCreated",
+      roomCode: room.code,
+      playerIndex: 0,
+      reconnectToken: room.players[0].reconnectToken ?? "",
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      model: serializeModel(room.simulation.model),
+    });
+    this.send(client, "reliable", {
+      type: "events",
+      roomCode: room.code,
+      tick: room.tick,
+      serverTime: Date.now(),
+      events: initialEvents,
+      model: serializeModel(room.simulation.model),
+    });
+    this.broadcast(room, "reliable", {
+      type: "roomReady",
+      roomCode: room.code,
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      model: serializeModel(room.simulation.model),
+    });
+    this.startRoom(room);
   }
 
   private joinRoom(client: ClientConnection, requestedCode: string) {
@@ -435,13 +488,23 @@ export class CurveballRoomServer {
       return;
     }
 
-    const inputs = room.inputs.map((input) => {
+    const inputs = room.inputs.map((input, index) => {
+      if (room.players[index]?.bot) {
+        const botInput = room.simulation.createBotInput(room.tick);
+        if (room.simulation.state.serving && room.simulation.getServingPlayerIndex() === index) {
+          botInput.actionPressed = true;
+        }
+        botInput.maxSpeed = multiplayer.maxPaddleSpeed;
+        return botInput;
+      }
+
       const tickInput: PlayerInput = {
         targetX: input.targetX,
         targetY: input.targetY,
         pointerActive: input.pointerActive,
         actionPressed: input.actionQueued,
         maxSpeed: multiplayer.maxPaddleSpeed,
+        maxAcceleration: multiplayer.maxPaddleAcceleration,
       };
       input.actionQueued = false;
       return tickInput;
@@ -496,7 +559,7 @@ export class CurveballRoomServer {
 
     if (this.closing) return;
 
-    if (!room.players[0].connection && !room.players[1].connection && !room.players[0].reconnectToken && !room.players[1].reconnectToken) {
+    if (!slotIsClaimed(room.players[0]) && !slotIsClaimed(room.players[1])) {
       this.rooms.delete(room.code);
       return;
     }
@@ -529,7 +592,7 @@ export class CurveballRoomServer {
   }
 
   private roomIsReady(room: Room) {
-    return Boolean(room.players[0].connection && room.players[1].connection);
+    return Boolean((room.players[0].connection || room.players[0].bot) && (room.players[1].connection || room.players[1].bot));
   }
 
   private createRoomCode() {

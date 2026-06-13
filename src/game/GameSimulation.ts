@@ -1,4 +1,4 @@
-import { arena, physics } from "../config";
+import { arena, paddles, physics } from "../config";
 import {
   cloneBallSnapshot,
   copyGameModelInto,
@@ -92,18 +92,24 @@ export class GameSimulation {
     return events;
   }
 
-  createBotInput(tick: number): PlayerInput {
-    const predicted = this.predictBallAtBotWall();
+  createBotInput(tick: number, player: PlayerIndex = 1): PlayerInput {
+    const predicted = this.predictBallAtPaddleWall(player);
     const calmTime = tick * botTickSeconds;
-    const calmTarget = vec2(Math.sin(calmTime * 0.42) * 0.55, Math.cos(calmTime * 0.37) * 0.55);
-    const target = this.ball.vel.z > 0 ? vec2(predicted.x * 0.84, predicted.y * 0.84) : calmTarget;
-    const maxSpeed = lerp(7.8, 12.6, clamp(this.state.rally / 12, 0, 1));
+    const phase = player === 0 ? 1.73 : 0;
+    const calmTarget = vec2(Math.sin(calmTime * 0.42 + phase) * 0.48, Math.cos(calmTime * 0.37 + phase) * 0.48);
+    const incoming = player === 0 ? this.ball.vel.z < 0 : this.ball.vel.z > 0;
+    const pressure = clamp(this.state.rally / 10, 0, 1);
+    const returnCentering = lerp(0.88, 0.72, pressure);
+    const disguise = vec2(Math.sin(calmTime * 1.7 + phase) * 0.18 * pressure, Math.cos(calmTime * 1.34 + phase) * 0.18 * pressure);
+    const target = incoming ? vec2(predicted.x * returnCentering + disguise.x, predicted.y * returnCentering + disguise.y) : calmTarget;
+    const maxSpeed = lerp(8.6, 13.2, pressure);
     return {
       targetX: target.x,
       targetY: target.y,
       pointerActive: true,
       actionPressed: false,
       maxSpeed,
+      maxAcceleration: paddles.maxAcceleration,
     };
   }
 
@@ -262,7 +268,7 @@ export class GameSimulation {
     }
 
     const offset = vec2(dx / half, dy / half);
-    this.launchBall(outgoingDirection, offset, paddle.vel, lengthVec3(this.ball.vel) + 0.34 + this.state.rally * 0.055);
+    this.launchBall(outgoingDirection, offset, paddle.recentSwipe, lengthVec3(this.ball.vel) + 0.34 + this.state.rally * 0.055);
     this.state.rally += 1;
     events.push({ type: "paddleHit", player, direction: outgoingDirection, ball: cloneBallSnapshot(this.ball) });
   }
@@ -308,21 +314,33 @@ export class GameSimulation {
     const [limitX, limitY] = this.getPaddleLimit(paddle);
     setVec2(paddle.target, clamp(input.targetX, -limitX, limitX), clamp(input.targetY, -limitY, limitY));
 
-    if (input.maxSpeed !== undefined) {
-      const diff = subVec2(vec2(), paddle.target, paddle.pos);
-      const maxDistance = Math.max(input.maxSpeed, 0) * dt;
-      if (lengthVec2(diff) > maxDistance) {
-        setLengthVec2(diff, maxDistance);
-      }
-      paddle.pos.x += diff.x;
-      paddle.pos.y += diff.y;
-    } else if (input.pointerActive) {
+    const maxSpeed = Math.max(input.maxSpeed ?? paddles.maxSpeed, 0);
+    const maxAcceleration = Math.max(input.maxAcceleration ?? paddles.maxAcceleration, 0);
+    const diff = subVec2(vec2(), paddle.target, paddle.pos);
+    const distance = lengthVec2(diff);
+    const desiredVelocity = vec2();
+
+    if (input.pointerActive && distance > 0.0001 && maxSpeed > 0) {
+      setVec2(desiredVelocity, diff.x, diff.y);
+      setLengthVec2(desiredVelocity, Math.min(maxSpeed, distance / Math.max(dt, 0.0001)));
+    }
+
+    const velocityDelta = subVec2(vec2(), desiredVelocity, paddle.vel);
+    const maxVelocityDelta = maxAcceleration * dt;
+    if (lengthVec2(velocityDelta) > maxVelocityDelta) {
+      setLengthVec2(velocityDelta, maxVelocityDelta);
+    }
+
+    paddle.vel.x += velocityDelta.x;
+    paddle.vel.y += velocityDelta.y;
+
+    const step = vec2(paddle.vel.x * dt, paddle.vel.y * dt);
+    const stepLength = lengthVec2(step);
+    if (distance > 0.0001 && stepLength >= distance && step.x * diff.x + step.y * diff.y > 0) {
       copyVec2(paddle.pos, paddle.target);
     } else {
-      const follow = 7;
-      const amount = 1 - Math.exp(-follow * dt);
-      paddle.pos.x += (paddle.target.x - paddle.pos.x) * amount;
-      paddle.pos.y += (paddle.target.y - paddle.pos.y) * amount;
+      paddle.pos.x += step.x;
+      paddle.pos.y += step.y;
     }
 
     this.clampPaddle(paddle);
@@ -338,9 +356,10 @@ export class GameSimulation {
 
   private updateRecentSwipe(paddle: PaddleState, dt: number) {
     const currentSpeed = lengthVec2(paddle.vel);
-    const recentSpeed = lengthVec2(paddle.recentSwipe);
-    if (currentSpeed > recentSpeed || currentSpeed > physics.minSwipeForSpin) {
-      copyVec2(paddle.recentSwipe, paddle.vel);
+    if (currentSpeed > physics.minSwipeForSpin) {
+      const amount = 1 - Math.exp(-physics.recentSwipeAttackRate * dt);
+      paddle.recentSwipe.x += (paddle.vel.x - paddle.recentSwipe.x) * amount;
+      paddle.recentSwipe.y += (paddle.vel.y - paddle.recentSwipe.y) * amount;
     } else {
       multiplyVec2(paddle.recentSwipe, Math.exp(-physics.recentSwipeDecayRate * dt));
     }
@@ -350,8 +369,10 @@ export class GameSimulation {
     }
   }
 
-  private predictBallAtBotWall() {
-    if (this.ball.vel.z <= 0.01) {
+  private predictBallAtPaddleWall(player: PlayerIndex) {
+    const targetPaddle = player === 0 ? this.player : this.bot;
+    const incoming = player === 0 ? this.ball.vel.z < -0.01 : this.ball.vel.z > 0.01;
+    if (!incoming) {
       return vec2(0, 0);
     }
 
@@ -374,7 +395,10 @@ export class GameSimulation {
       addScaledVec3(pos, vel, step);
       applyArenaBounds(pos, vel, spin, limitX, limitY);
 
-      if (pos.z + this.ball.radius >= this.bot.z) {
+      if (player === 0 && pos.z - this.ball.radius <= targetPaddle.z) {
+        return vec2(pos.x, pos.y);
+      }
+      if (player === 1 && pos.z + this.ball.radius >= targetPaddle.z) {
         return vec2(pos.x, pos.y);
       }
     }

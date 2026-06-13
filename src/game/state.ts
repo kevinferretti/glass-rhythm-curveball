@@ -46,6 +46,7 @@ export type PlayerInput = {
   pointerActive: boolean;
   actionPressed?: boolean;
   maxSpeed?: number;
+  maxAcceleration?: number;
 };
 
 export type SimulationPulseColor = "cyan" | "amber" | "cyanDim" | "amberDim";

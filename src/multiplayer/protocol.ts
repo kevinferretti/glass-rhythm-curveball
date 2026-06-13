@@ -1,6 +1,6 @@
 import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 
-export const protocolVersion = 2;
+export const protocolVersion = 3;
 export const networkTickRate = 120;
 export const paddleSampleRate = 30;
 export const snapshotRate = 15;
@@ -10,10 +10,12 @@ export type TransportChannel = "reliable" | "unreliableSequenced";
 export type RoomPlayer = {
   index: PlayerIndex;
   connected: boolean;
+  kind: "human" | "bot";
 };
 
 export type ClientReliableMessage =
   | { type: "createRoom" }
+  | { type: "createBotRoom" }
   | { type: "joinRoom"; roomCode: string }
   | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
   | { type: "ping"; id: number; clientTime: number };

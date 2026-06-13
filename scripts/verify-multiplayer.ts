@@ -83,6 +83,7 @@ const url = `ws://127.0.0.1:${port}/multiplayer`;
 const first = new TestClient(url);
 const second = new TestClient(url);
 let resumedSecond: TestClient | undefined;
+let botClient: TestClient | undefined;
 
 try {
   await first.waitForOpen();
@@ -158,9 +159,23 @@ try {
     throw new Error(`Snapshot tick ${snapshot.tick} did not align to interval ${snapshotInterval}.`);
   }
 
-  const playerMoved = Math.abs(snapshot.model.player.pos.x - 1.4) < 0.001 && Math.abs(snapshot.model.player.pos.y + 0.6) < 0.001;
-  if (!playerMoved) {
-    throw new Error(`Authoritative player input did not reach the simulation: ${JSON.stringify(snapshot.model.player.pos)}`);
+  const requestedTarget = { x: 1.4, y: -0.6 };
+  if (
+    Math.abs(snapshot.model.player.target.x - requestedTarget.x) > 0.001 ||
+    Math.abs(snapshot.model.player.target.y - requestedTarget.y) > 0.001
+  ) {
+    throw new Error(`Authoritative player target did not reach the simulation: ${JSON.stringify(snapshot.model.player.target)}`);
+  }
+  const initialTargetDistance = Math.hypot(requestedTarget.x, requestedTarget.y);
+  const remainingTargetDistance = Math.hypot(
+    requestedTarget.x - snapshot.model.player.pos.x,
+    requestedTarget.y - snapshot.model.player.pos.y,
+  );
+  if (remainingTargetDistance >= initialTargetDistance - 0.05) {
+    throw new Error(`Authoritative player paddle did not move toward its target: ${JSON.stringify(snapshot.model.player.pos)}`);
+  }
+  if (lengthVec2(snapshot.model.player.vel) > multiplayer.maxPaddleSpeed + 0.001) {
+    throw new Error(`Server did not cap authoritative paddle speed after normal input: ${JSON.stringify(snapshot.model.player.vel)}`);
   }
 
   first.send("unreliableSequenced", {
@@ -212,10 +227,47 @@ try {
     "second roomReady after resume",
   );
 
-  console.log(`Multiplayer room ${created.roomCode} created, joined, served, validated, reconnected, and synchronized.`);
+  botClient = new TestClient(url);
+  await botClient.waitForOpen();
+  const botHello = await botClient.waitFor((message) => message.type === "hello", "bot hello");
+  if (botHello.type !== "hello" || botHello.tickRate !== networkTickRate) {
+    throw new Error(`Unexpected bot-room hello payload: ${JSON.stringify(botHello)}`);
+  }
+  botClient.send("reliable", { type: "createBotRoom" });
+  const botRoom = await botClient.waitFor((message) => message.type === "roomCreated", "bot roomCreated");
+  if (botRoom.type !== "roomCreated") throw new Error("Unexpected bot room creation response.");
+  const botSlot = botRoom.players.find((player) => player.index === 1);
+  if (!botSlot || botSlot.kind !== "bot" || !botSlot.connected) {
+    throw new Error(`Bot room did not claim player 1 as a connected bot: ${JSON.stringify(botRoom.players)}`);
+  }
+  await botClient.waitFor((message) => message.type === "roomReady" && message.roomCode === botRoom.roomCode, "bot roomReady");
+  botClient.send("unreliableSequenced", {
+    type: "input",
+    tick: 1,
+    input: {
+      targetX: 0.7,
+      targetY: -0.4,
+      pointerActive: true,
+      actionPressed: true,
+    },
+  });
+  const botServe = await botClient.waitFor(
+    (message) => message.type === "events" && message.roomCode === botRoom.roomCode && message.events.some((event) => event.type === "serve"),
+    "bot-room serve event",
+  );
+  if (botServe.type !== "events" || botServe.model.state.serving || Math.abs(botServe.model.ball.vel.z) <= 0) {
+    throw new Error(`Bot room did not serve through the authoritative simulation: ${JSON.stringify(botServe)}`);
+  }
+  await botClient.waitFor(
+    (message) => message.type === "paddleSample" && message.roomCode === botRoom.roomCode && message.paddles.some((paddle) => paddle.index === 1),
+    "bot-room paddle sample",
+  );
+
+  console.log(`Multiplayer rooms created, joined, served, validated, reconnected, and bot-tested.`);
 } finally {
   first.close();
   second.close();
   resumedSecond?.close();
+  botClient?.close();
   await server.close();
 }

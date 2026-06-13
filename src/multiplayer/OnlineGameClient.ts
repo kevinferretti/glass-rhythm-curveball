@@ -17,6 +17,7 @@ import {
 type OnlineGameClientOptions = {
   url: string;
   roomCode?: string;
+  botOpponent?: boolean;
   onRoomCode?: (roomCode: string) => void;
   onPlayerAssigned?: (player: PlayerIndex) => void;
 };
@@ -69,6 +70,7 @@ function cloneInput(input: PlayerInput): PlayerInput {
     pointerActive: input.pointerActive,
     actionPressed: Boolean(input.actionPressed),
     maxSpeed: input.maxSpeed,
+    maxAcceleration: input.maxAcceleration,
   };
 }
 
@@ -83,6 +85,7 @@ function withOnlinePaddleLimit(input: PlayerInput): PlayerInput {
   return {
     ...cloneInput(input),
     maxSpeed: multiplayer.maxPaddleSpeed,
+    maxAcceleration: multiplayer.maxPaddleAcceleration,
   };
 }
 
@@ -168,6 +171,7 @@ export class OnlineGameClient {
   private connected = false;
   private ready = false;
   private roomCode = "";
+  private playingBot = false;
   private reconnectToken = "";
   private reconnectAttempts = 0;
   private attemptedResume = false;
@@ -192,7 +196,7 @@ export class OnlineGameClient {
   }
 
   get opponentLabel() {
-    return "OPP";
+    return this.playingBot ? "BOT" : "OPP";
   }
 
   get statusOverride() {
@@ -257,6 +261,11 @@ export class OnlineGameClient {
         this.attemptedResume = false;
         this.status = "JOINING ROOM";
         this.send("reliable", { type: "joinRoom", roomCode: preferredRoomCode });
+      } else if (this.options.botOpponent) {
+        this.attemptedResume = false;
+        this.playingBot = true;
+        this.status = "CREATING BOT ROOM";
+        this.send("reliable", { type: "createBotRoom" });
       } else {
         this.attemptedResume = false;
         this.status = "CREATING ROOM";
@@ -363,6 +372,7 @@ export class OnlineGameClient {
     if (message.type === "roomCreated" || message.type === "roomJoined" || message.type === "roomResumed") {
       this.roomCode = message.roomCode;
       this.assignedPlayer = message.playerIndex;
+      this.playingBot = this.remotePlayerIsBot(message.players, message.playerIndex);
       this.reconnectToken = message.reconnectToken;
       this.attemptedResume = false;
       this.ready = false;
@@ -437,6 +447,19 @@ export class OnlineGameClient {
 
     if (message.type === "error") {
       const preferredRoomCode = this.roomCode || this.options.roomCode;
+      if ((message.code === "resume_denied" || message.code === "room_not_found") && this.options.botOpponent) {
+        if (preferredRoomCode) {
+          this.clearStoredSession(preferredRoomCode);
+        }
+        this.roomCode = "";
+        this.reconnectToken = "";
+        this.attemptedResume = false;
+        this.playingBot = true;
+        this.status = "CREATING BOT ROOM";
+        this.send("reliable", { type: "createBotRoom" });
+        return;
+      }
+
       if (message.code === "resume_denied" && this.attemptedResume && preferredRoomCode) {
         this.clearStoredSession(preferredRoomCode);
         this.reconnectToken = "";
@@ -546,6 +569,11 @@ export class OnlineGameClient {
     const remoteSample = samples.find((sample) => sample.index === remoteIndex);
     if (!remoteSample) return;
     this.insertRemotePaddleSample(cloneSample(remoteSample, tick, serverTime));
+  }
+
+  private remotePlayerIsBot(players: readonly { index: PlayerIndex; kind?: string }[], localPlayer: PlayerIndex) {
+    const remoteIndex = localPlayer === 0 ? 1 : 0;
+    return players.some((player) => player.index === remoteIndex && player.kind === "bot");
   }
 
   private seedRemotePaddleFromModel(model: GameModel, tick: number, serverTime: number) {
@@ -747,7 +775,13 @@ export class OnlineGameClient {
 
 export function shouldUseOnlineMode(location: Location) {
   const params = new URLSearchParams(location.search);
-  return params.has("online") || params.has("room");
+  return params.has("online") || params.has("room") || shouldUseOnlineBot(location);
+}
+
+export function shouldUseOnlineBot(location: Location) {
+  const params = new URLSearchParams(location.search);
+  const value = params.get("bot");
+  return params.has("bot") && value !== "0" && value !== "false";
 }
 
 export function getRoomCodeFromLocation(location: Location) {

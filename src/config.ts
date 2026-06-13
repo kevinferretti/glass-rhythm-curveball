@@ -14,6 +14,8 @@ export const cameraRig = {
 export const paddles = {
   size: 2.05,
   wallInset: 0.08,
+  maxSpeed: 20,
+  maxAcceleration: 260,
 };
 
 export const physics = {
@@ -23,6 +25,7 @@ export const physics = {
   fullSwipeForSpin: 18,
   maxSwipeForSpin: 28,
   maxSpin: 3.8,
+  recentSwipeAttackRate: 34,
   recentSwipeDecayRate: 5.2,
   serveBallOffset: 0.36,
   minForwardSpeed: 10.1,
@@ -42,7 +45,8 @@ export const physics = {
 };
 
 export const multiplayer = {
-  maxPaddleSpeed: 24,
+  maxPaddleSpeed: 96,
+  maxPaddleAcceleration: 2_400,
   reconnectGraceMs: 30_000,
   reconnectBaseDelayMs: 450,
   reconnectMaxDelayMs: 5_000,

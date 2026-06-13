@@ -1,0 +1,145 @@
+# Audit Checklist
+
+Created from the gameplay audit on 2026-06-13.
+
+Use the checkboxes as the source-of-truth tracking list for what has been addressed. Keep acceptance notes concrete so completed items represent real application behavior, not deterministic demo paths.
+
+## Summary
+
+The foundation is strong: module boundaries are clean, the simulation uses a fixed step, render verification exists, and the visual direction is coherent. The main risks are that rallies do not naturally end, rally spin registration is unreliable, low frame rates slow the simulation down, and the game named "Rhythm" does not yet have audio.
+
+## Verified During Audit
+
+- [x] Re-run the perfect-tracking player script for 30 seconds and record the score/rally result after gameplay changes.
+  Evidence from audit: a scripted player tracked the ball perfectly for 30 seconds and the score remained 0-0 at rally 10+.
+  Acceptance note: `npm run verify:balance` now runs a 30 second perfect-tracking probe; after paddle physicality and rally-spin changes it records a 1-0 score, one completed 32-hit rally, and an active 3-hit rally.
+- [ ] Re-test slow renderer behavior and confirm ball motion stays tied to real elapsed time.
+  Evidence from audit: with slow rendering, the ball crossed the tunnel at roughly 0.5 units/s instead of the configured 10+ units/s.
+- [ ] Tighten `verify-render.mjs` so it fails on slow-motion artifacts.
+  Evidence from audit: the current movement threshold accepts `dz > 0.25` after 1.25 seconds, which allowed the slow-renderer problem to pass.
+
+## Critical Gameplay And Mechanical Fixes
+
+- [x] Make rallies end through skill, not only attention lapses.
+  Problem: the player paddle follows the pointer with unbounded speed, ball sideways speed is capped, curve is front-loaded and decays, and the bot predicts far enough ahead that defense becomes trivial.
+  Acceptance: a competent player can still defend, but disguised shots and stronger spin can force misses without relying on random mistakes.
+  Acceptance note: `npm run verify:balance` reports bot-vs-bot average rally length at 9.32 hits over 120 matches, with p95 at 11 and max at 13; the perfect-tracking probe no longer holds 0-0 for 30 seconds.
+
+- [x] Add physicality to the player paddle.
+  Problem: instant pointer teleporting prevents offensive pressure from ever outrunning defense.
+  Acceptance: the paddle has a maximum speed and slight inertia, and this behavior is used by both local practice and online prediction where appropriate.
+  Acceptance note: `paddles.maxSpeed` and `paddles.maxAcceleration` now drive default local movement; online prediction/server authority apply the same movement path with a gameplay-scale `multiplayer.maxPaddleSpeed`.
+
+- [x] Replace rally-hit instantaneous tick velocity with a smoothed swipe signal.
+  Problem: rally hits pass instantaneous paddle velocity into launch, but pointer events arrive around 60 Hz while the simulation runs at 120 Hz, so spin alternates between about 2x real swipe speed and zero.
+  Acceptance: rally hits use a continuous or recent-smoothed velocity path comparable to serve spin, and normal mouse swipes register consistently.
+  Acceptance note: rally `paddleHit` launches now use `paddle.recentSwipe`; `recentSwipe` is attack-smoothed and decays over time instead of depending on a single simulation tick.
+
+- [x] Preserve or improve serve spin while fixing rally spin.
+  Problem: serves already use `recentSwipe`, so the fix should avoid regressing the reliable serve path.
+  Acceptance: serve flicks still create readable spin, and shared velocity logic is covered by tests or deterministic verification.
+  Acceptance note: serves continue to call `launchBall(..., server.recentSwipe, ...)`, sharing the same smoothed velocity path as rally hits; `npm run verify:simulation` and `npm run verify:balance` cover deterministic behavior.
+
+- [ ] Prevent game slow motion below 20 fps.
+  Problem: `main.ts` clamps frame delta to 0.05s, so simulated time falls behind real time instead of catching up when rendering is slow.
+  Acceptance: fixed-step simulation catches up within a bounded step budget, reports overload if needed, and remains fair across low-frame-rate devices.
+
+- [ ] Make the bot serve automatically after it wins a point.
+  Problem: the only current path to `serve()` is a player click, so bot-won points wait for the player to click.
+  Acceptance: after a bot point, the bot serves after a short readable delay without player input.
+
+- [ ] Make flick-serve possible on touch.
+  Problem: touch serve fires on `pointerdown`, before a flick gesture can exist.
+  Acceptance: touch can aim, flick, and release or tap with spin behavior that matches the intended control scheme.
+
+- [ ] Set canvas touch gesture behavior explicitly.
+  Problem: `touch-action` is not set on the canvas, so mobile browsers may consume drag gestures.
+  Acceptance: drag gestures are consistently delivered to the game on mobile browsers.
+
+## Presentation And Rendering Fixes
+
+- [ ] Replace or expose the dead CSS background.
+  Problem: the opaque WebGL canvas renders pure black, hiding the cyan/amber radial gradients in CSS.
+  Acceptance: the intended background is visible either in-scene or through transparent composition, with screenshots confirming the result.
+
+- [ ] Add an environment map for glass materials.
+  Problem: materials use transmission/clearcoat, but without an environment map there is little for the glass to refract.
+  Acceptance: glass surfaces visibly refract/reflect the scene direction without sacrificing readability.
+
+- [ ] Move the gameplay `baseSpeed` constant out of the renderer.
+  Problem: gameplay speed belongs in shared config or simulation ownership, not `GameScene`.
+  Acceptance: speed configuration is owned by gameplay config and consumed by render code only as presentation data.
+
+- [ ] Stop using mutable camera runtime state as config.
+  Problem: `cameraRig.z` doubles as mutable runtime state and configuration.
+  Acceptance: runtime camera state and durable config are separated.
+
+- [ ] Cache bot trajectory prediction per shot or event.
+  Problem: the bot recomputes a 2.7 second trajectory every fixed tick, around 38,400 sim steps per second.
+  Acceptance: prediction updates only when shot state changes enough to require it.
+
+- [ ] Pool or reuse trail geometry buffers.
+  Problem: the trail allocates many vectors and new buffer attributes per frame.
+  Acceptance: trail rendering avoids per-frame allocation hot paths.
+
+- [ ] Spawn wall-hit pulse rings at the impact point.
+  Problem: rings currently spawn at the tunnel center axis rather than the wall impact point.
+  Acceptance: visual impact position matches collision position.
+
+- [ ] Add focused tests for pure physics helpers.
+  Problem: physics helpers are pure enough to test, but there are no unit tests.
+  Acceptance: critical collision, launch, spin, and prediction behavior has deterministic test coverage.
+
+- [ ] Add win-by-2 match rules if ranked scoring needs it.
+  Problem: competitive match structure currently lacks win-by-2.
+  Acceptance: match-ending rules are explicit in code and UI.
+
+- [ ] Pause or degrade cleanly on tab-out.
+  Problem: the game has no pause-on-background behavior.
+  Acceptance: visibility changes do not produce unfair catch-up, bogus inputs, or jarring resume behavior.
+
+## High-Impact Direction Checklist
+
+- [ ] Make "Rhythm" real with procedural beat-locked audio.
+  Direction: add a Web Audio synth bed with glass mallets, soft four-on-the-floor, and quantized paddle hits, wall bounces, score pulses, and visual effects.
+  Acceptance: audio is procedural, reacts to gameplay, and can be muted or resumed under browser audio policies.
+
+- [ ] Sync rally intensity to audio and visual layers.
+  Direction: rally count adds instrument layers, ball depth drives a filter sweep, and existing pulses sync to musical bars.
+  Acceptance: rallies feel like they build musically without overwhelming gameplay readability.
+
+- [ ] Add late-breaking spin as a second spin type.
+  Direction: keep current early curve for readability, while faster flicks buy a late snap.
+  Acceptance: late curve is learnable, counterable, and creates real miss pressure.
+
+- [ ] Give the bot offensive intent.
+  Direction: bot should aim away from player position, choose deliberate spin, and expose named personality profiles with distinct aggression/reaction settings.
+  Acceptance: the ladder feels varied and fair, not just faster.
+
+- [x] Build a headless bot-vs-bot balance harness.
+  Direction: run roughly 1,000 matches and report rally-length distributions.
+  Acceptance: tuning targets average rallies around 6-10 hits instead of infinite rallies.
+  Acceptance note: `npm run verify:balance` runs a default 120-match bot-vs-bot check for local speed and reports distribution buckets; set `BALANCE_MATCHES=1000` for the deeper audit run.
+
+- [ ] Add a "juice + glass" presentation pass.
+  Direction: environment map, thicker lines or ribbon trails, short hit-stop, ball squash-stretch, camera micro-punch, wall impact rings, in-scene background gradient, score-slam HUD, and mobile haptics.
+  Acceptance: each effect supports impact readability and can be tuned or disabled if it hurts performance.
+
+- [ ] Add adaptive quality for a stable performance floor.
+  Direction: adaptive resolution scaling, mobile DPR cap around 1.5, cached bot prediction, and pooled trail buffers.
+  Acceptance: the game targets 60 fps and avoids slow-motion simulation on midrange phones.
+
+- [ ] Add match presentation and shareability.
+  Direction: serve countdown, match-point callout, win screen with stats, daily-seed challenge bot, and a short match-point replay export.
+  Acceptance: completed matches produce clear outcomes and shareable moments.
+
+- [ ] Preserve the path to online rollback duels.
+  Direction: continue decoupling simulation state from rendering, then add input delay and rollback over WebRTC data channels with lightweight signaling.
+  Acceptance: online architecture remains deterministic and ready for ranked play.
+
+## Suggested Sequence
+
+- [x] Fix the competitive core first: paddle physicality, reliable swipe velocity, inducible misses, and balance harness.
+- [ ] Add procedural rhythm audio and the glass/impact presentation pass together.
+- [ ] Build the performance floor and adaptive quality layer.
+- [ ] Add match presentation, shareability, and longer-term online rollback.

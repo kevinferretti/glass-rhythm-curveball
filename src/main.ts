@@ -5,7 +5,7 @@ import { installCurveballDebug } from "./debug/installCurveballDebug";
 import { getGameDom } from "./dom";
 import { GameSimulation } from "./game/GameSimulation";
 import { PointerController } from "./input/PointerController";
-import { getMultiplayerUrl, getRoomCodeFromLocation, OnlineGameClient, shouldUseOnlineMode } from "./multiplayer/OnlineGameClient";
+import { getMultiplayerUrl, getRoomCodeFromLocation, OnlineGameClient, shouldUseOnlineBot, shouldUseOnlineMode } from "./multiplayer/OnlineGameClient";
 import { GameScene } from "./rendering/GameScene";
 import { HudPresenter } from "./ui/HudPresenter";
 
@@ -23,10 +23,14 @@ const onlineClient = shouldUseOnlineMode(window.location)
   ? new OnlineGameClient(simulation, {
       url: getMultiplayerUrl(window.location),
       roomCode: getRoomCodeFromLocation(window.location),
+      botOpponent: shouldUseOnlineBot(window.location),
       onRoomCode: (roomCode) => {
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set("online", "1");
         nextUrl.searchParams.set("room", roomCode);
+        if (shouldUseOnlineBot(window.location)) {
+          nextUrl.searchParams.set("bot", "1");
+        }
         window.history.replaceState(null, "", nextUrl);
       },
       onPlayerAssigned: (player) => {
