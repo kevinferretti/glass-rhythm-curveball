@@ -22,12 +22,12 @@ Run the authoritative room server separately from Vite:
 npm run server
 ```
 
-Open `?online=1` on the Vite URL to create a room. The URL is updated with a `room` code after creation; open that URL in a second browser to join as the opponent.
-Open `?online=1&bot=1` to create an online room with player 2 controlled by the authoritative server bot, which is useful for solo network-feel testing.
+Use the in-game online panel to create a room, join by code, start an online server-bot room, or create a direct/P2P setup room. Query links still work for direct testing: open `?online=1` to create a room or `?online=1&bot=1` to create an online room with player 2 controlled by the authoritative server bot.
 When Vite is running on its dev ports, the browser defaults to `ws://localhost:8787/multiplayer`. For another server address, pass `?ws=ws://host:port/multiplayer`.
 
 Online play uses a server-authoritative simulation with client-side smoothing: local paddle input is predicted immediately, opponent paddles interpolate through server samples, reliable serve/hit events reconcile and fast-forward the ball, and lower-rate snapshots recover drift.
 Transient disconnects keep a player slot reserved briefly and the browser automatically resumes with a stored reconnect token when possible.
+Deployment configuration, reverse proxy notes, and server hardening environment variables are documented in `docs/DEPLOYMENT.md`.
 
 ## Current Prototype
 
@@ -50,9 +50,11 @@ npm run build
 npm run verify:simulation
 npm run verify:balance
 npm run verify:multiplayer
+npm run smoke:public
 ```
 
 `verify:balance` runs a deterministic bot-vs-bot rally distribution check and a 30 second perfect-tracking probe. Use `BALANCE_MATCHES=1000 npm run verify:balance` for the deeper audit run.
+`smoke:public` expects `APP_URL`, `HEALTH_URL`, and `WS_URL` when checking a deployed environment.
 
 With the dev server running:
 

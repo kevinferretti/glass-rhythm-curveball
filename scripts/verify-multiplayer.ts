@@ -35,8 +35,8 @@ class TestClient {
   readonly messages: ServerMessage[] = [];
   readonly socket: WebSocket;
 
-  constructor(url: string) {
-    this.socket = new WebSocket(url);
+  constructor(url: string, options?: WebSocket.ClientOptions) {
+    this.socket = new WebSocket(url, options);
     this.socket.on("message", (raw) => {
       const envelope = JSON.parse(raw.toString()) as ServerEnvelope;
       const message = envelope.message;
@@ -93,6 +93,78 @@ function wait(ms: number) {
   return new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function waitForSocketClose(socket: WebSocket, timeoutMs = 2500) {
+  if (socket.readyState === WebSocket.CLOSED) {
+    return Promise.resolve({ code: 1005, reason: "" });
+  }
+  return new Promise<{ code: number; reason: string }>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error("Timed out waiting for socket close."));
+    }, timeoutMs);
+    socket.once("close", (code, reason) => {
+      clearTimeout(timeout);
+      resolve({ code, reason: reason.toString() });
+    });
+    socket.once("error", () => undefined);
+  });
+}
+
+async function assertServerHardening() {
+  const hardeningServer = new CurveballRoomServer({
+    allowedOrigins: ["https://allowed.example"],
+    clientMessageLimit: 2,
+    clientMessageWindowMs: 5_000,
+    roomAttemptLimit: 1,
+    roomAttemptWindowMs: 60_000,
+    heartbeatIntervalMs: 60_000,
+    idleClientTimeoutMs: 60_000,
+  });
+  const { port } = await hardeningServer.listen({ host: "127.0.0.1", port: 0 });
+  const hardeningUrl = `ws://127.0.0.1:${port}/multiplayer`;
+  let allowedClient: TestClient | undefined;
+  let firstRoomClient: TestClient | undefined;
+  let limitedRoomClient: TestClient | undefined;
+
+  try {
+    const rejected = new WebSocket(hardeningUrl, { headers: { Origin: "https://blocked.example" } });
+    const rejectedClose = await waitForSocketClose(rejected);
+    if (rejectedClose.code !== 1008) {
+      throw new Error(`Origin check did not reject blocked origin with policy close: ${JSON.stringify(rejectedClose)}`);
+    }
+
+    allowedClient = new TestClient(hardeningUrl, { headers: { Origin: "https://allowed.example" } });
+    await allowedClient.waitForOpen();
+    await allowedClient.waitFor((message) => message.type === "hello", "hardening hello");
+    allowedClient.send("reliable", { type: "ping", id: 1, clientTime: Date.now(), rttMs: 42 });
+    allowedClient.send("reliable", { type: "ping", id: 2, clientTime: Date.now(), rttMs: 42 });
+    allowedClient.send("reliable", { type: "ping", id: 3, clientTime: Date.now(), rttMs: 42 });
+    await allowedClient.waitFor((message) => message.type === "error" && message.code === "rate_limited", "client message rate limit");
+
+    firstRoomClient = new TestClient(hardeningUrl, { headers: { Origin: "https://allowed.example" } });
+    await firstRoomClient.waitForOpen();
+    await firstRoomClient.waitFor((message) => message.type === "hello", "first hardening room hello");
+    firstRoomClient.send("reliable", { type: "createRoom" });
+    await firstRoomClient.waitFor((message) => message.type === "roomCreated", "first hardening room");
+
+    limitedRoomClient = new TestClient(hardeningUrl, { headers: { Origin: "https://allowed.example" } });
+    await limitedRoomClient.waitForOpen();
+    await limitedRoomClient.waitFor((message) => message.type === "hello", "limited hardening room hello");
+    limitedRoomClient.send("reliable", { type: "createRoom" });
+    await limitedRoomClient.waitFor((message) => message.type === "error" && message.code === "rate_limited", "room attempt rate limit");
+
+    const healthResponse = await fetch(`http://127.0.0.1:${port}/healthz`);
+    const health = (await healthResponse.json()) as { ok?: boolean; activeRooms?: number; connectedClients?: number; averageReportedRttMs?: number | null };
+    if (!health.ok || (health.activeRooms ?? 0) < 1 || (health.connectedClients ?? 0) < 1 || health.averageReportedRttMs !== 42) {
+      throw new Error(`Health endpoint did not expose expected safe metrics: ${JSON.stringify(health)}`);
+    }
+  } finally {
+    allowedClient?.close();
+    firstRoomClient?.close();
+    limitedRoomClient?.close();
+    await hardeningServer.close();
+  }
 }
 
 function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
@@ -229,6 +301,7 @@ function assertBallCorrectionPolicy() {
 }
 
 assertBallCorrectionPolicy();
+await assertServerHardening();
 
 const server = new CurveballRoomServer();
 const { port } = await server.listen({ host: "127.0.0.1", port: 0 });

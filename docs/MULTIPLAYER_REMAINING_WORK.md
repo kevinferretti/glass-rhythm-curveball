@@ -144,37 +144,54 @@ Progress checklist for taking multiplayer from the current playable prototype to
   `requestRematch`, `rematchRequested`, and `rematchStarted` keep room slots intact and reset the shared simulation only after the required participants request a rematch.
 - [ ] For initial P2P rooms, require renegotiation through signaling after a disconnect.
 - [ ] Add room cleanup policy for abandoned waiting rooms.
-- [ ] Add room cleanup policy for finished matches.
-- [ ] Add server-side max room lifetime.
-- [ ] Add server-side idle timeout for clients that connect but never create/join/resume.
+- [x] Add room cleanup policy for abandoned waiting rooms.
+  Waiting rooms close after `WAITING_ROOM_TIMEOUT_MS`.
+- [x] Add room cleanup policy for finished matches.
+  Finished rooms close after `FINISHED_ROOM_TIMEOUT_MS` unless a rematch starts.
+- [x] Add server-side max room lifetime.
+  Rooms close after `MAX_ROOM_LIFETIME_MS`.
+- [x] Add server-side idle timeout for clients that connect but never create/join/resume.
+  Idle unaffiliated clients close after `IDLE_CLIENT_TIMEOUT_MS`.
 - [ ] Decide whether score resets on reconnect after match end.
 
 ### 6. Server Hardening
 
-- [ ] Add request origin checks for WebSocket upgrades.
-- [ ] Add message size limit.
-- [ ] Add per-client message rate limits.
-- [ ] Add room creation and room join attempt rate limits.
-- [ ] Add signaling-specific rate limits for offers, answers, and ICE candidates.
-- [ ] Add connection heartbeat/ping timeout on the server side.
-- [ ] Add structured server logs for room lifecycle, disconnects, reconnects, protocol errors, and rate-limit drops.
-- [ ] Add structured server logs for P2P signaling state and negotiation failures.
-- [ ] Add basic metrics: active rooms, connected clients, bot rooms, P2P rooms, reconnects, room errors, average RTT if reported by clients.
-- [ ] Add process-level graceful shutdown that notifies connected clients.
-- [ ] Add server config docs for `HOST`, `PORT`, and deployment environment variables.
-- [ ] Add health endpoint detail that does not leak sensitive room/client data.
+- [x] Add request origin checks for WebSocket upgrades.
+  `ALLOWED_ORIGINS` restricts browser origins for `/multiplayer`.
+- [x] Add message size limit.
+  `MAX_MESSAGE_BYTES` configures the WebSocket payload cap and oversized-message rejection.
+- [x] Add per-client message rate limits.
+- [x] Add room creation and room join attempt rate limits.
+- [x] Add signaling-specific rate limits for offers, answers, and ICE candidates.
+- [x] Add connection heartbeat/ping timeout on the server side.
+- [x] Add structured server logs for room lifecycle, disconnects, reconnects, protocol errors, and rate-limit drops.
+- [x] Add structured server logs for P2P signaling state and negotiation failures.
+- [x] Add basic metrics: active rooms, connected clients, bot rooms, P2P rooms, reconnects, room errors, average RTT if reported by clients.
+  `/healthz` now returns aggregate safe metrics, and clients report their current RTT in ping messages.
+- [x] Add process-level graceful shutdown that notifies connected clients.
+  Shutdown sends `serverShutdown` before closing sockets.
+- [x] Add server config docs for `HOST`, `PORT`, and deployment environment variables.
+  See `docs/DEPLOYMENT.md`.
+- [x] Add health endpoint detail that does not leak sensitive room/client data.
 
 ### 7. Production Deployment
 
 - [ ] Put the app behind a real HTTPS/WSS endpoint instead of raw dev servers.
-- [ ] Configure reverse proxy for static app and `/multiplayer` WebSocket upgrades.
-- [ ] Add process supervision for the multiplayer server.
-- [ ] Add deploy/start scripts that do not depend on Vite dev server.
-- [ ] Decide whether production serves a Vite build from Node, a static host, or a reverse proxy.
-- [ ] Add environment-specific multiplayer URL discovery.
-- [ ] Add CORS/origin policy for production domains.
-- [ ] Add smoke-check script for public app URL plus WebSocket health.
-- [ ] Document public test URLs and expected ports.
+- [x] Configure reverse proxy for static app and `/multiplayer` WebSocket upgrades.
+  `docs/DEPLOYMENT.md` documents the Nginx shape for static `dist/`, `/healthz`, and `/multiplayer` upgrades.
+- [x] Add process supervision for the multiplayer server.
+  `docs/DEPLOYMENT.md` documents running `npm start` under a platform supervisor.
+- [x] Add deploy/start scripts that do not depend on Vite dev server.
+  `npm start` runs the multiplayer server in production mode without Vite.
+- [x] Decide whether production serves a Vite build from Node, a static host, or a reverse proxy.
+  Production direction is static `dist/` served by static hosting or reverse proxy, with the Node process handling multiplayer/health.
+- [x] Add environment-specific multiplayer URL discovery.
+  The client now honors `VITE_MULTIPLAYER_URL` when `?ws=` is absent.
+- [x] Add CORS/origin policy for production domains.
+  `ALLOWED_ORIGINS` provides the production WebSocket origin policy.
+- [x] Add smoke-check script for public app URL plus WebSocket health.
+  `npm run smoke:public` checks `APP_URL`, `HEALTH_URL`, and `WS_URL`.
+- [x] Document public test URLs and expected ports.
 - [x] Document STUN configuration and direct-connection-failed behavior.
   See the P2P prototype notes above: STUN lives in `multiplayer.p2p.peerConnection`; setup failures expose retry/server-routed actions before direct authority starts.
 

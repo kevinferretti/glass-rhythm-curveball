@@ -1,0 +1,83 @@
+# Deployment
+
+Production should serve the Vite build as static files and run the multiplayer server as a separate Node process behind HTTPS/WSS.
+
+## Build And Start
+
+```bash
+npm ci
+npm run build
+npm start
+```
+
+`npm start` runs only the multiplayer server. It does not start the Vite dev server.
+
+## Environment
+
+Server:
+
+- `HOST`: bind host, default `0.0.0.0`.
+- `PORT`: bind port, default `8787`.
+- `ALLOWED_ORIGINS`: comma-separated browser origins allowed to open `/multiplayer`. Leave empty only for local/dev testing.
+- `MAX_MESSAGE_BYTES`: WebSocket payload cap, default `98304`.
+- `CLIENT_MESSAGE_LIMIT` / `CLIENT_MESSAGE_WINDOW_MS`: per-connection message limit, default `240` per `1000ms`.
+- `ROOM_ATTEMPT_LIMIT` / `ROOM_ATTEMPT_WINDOW_MS`: room create/join/resume attempts per remote address, default `20` per minute.
+- `SIGNALING_MESSAGE_LIMIT` / `SIGNALING_MESSAGE_WINDOW_MS`: P2P signaling messages per connection, default `120` per `10000ms`.
+- `HEARTBEAT_INTERVAL_MS` / `HEARTBEAT_TIMEOUT_MS`: server WebSocket ping cadence and timeout, default `10000ms` / `30000ms`.
+- `IDLE_CLIENT_TIMEOUT_MS`: connected clients that never enter a room are closed after this duration, default `60000ms`.
+- `WAITING_ROOM_TIMEOUT_MS`: abandoned one-player waiting rooms are closed after this duration, default `300000ms`.
+- `FINISHED_ROOM_TIMEOUT_MS`: finished rooms are closed after this duration if no rematch starts, default `120000ms`.
+- `MAX_ROOM_LIFETIME_MS`: absolute room lifetime cap, default `7200000ms`.
+
+Client build:
+
+- `VITE_MULTIPLAYER_URL`: default multiplayer URL baked into the static app, for example `wss://play.example.com/multiplayer`.
+- `?ws=` still overrides the build-time URL for manual testing.
+
+## Reverse Proxy
+
+Terminate TLS at the proxy. Serve `dist/` as static files and forward `/multiplayer` WebSocket upgrades plus `/healthz` to the Node process.
+
+Minimal Nginx shape:
+
+```nginx
+server {
+  listen 443 ssl http2;
+  server_name play.example.com;
+
+  root /srv/glass-rhythm-curveball/dist;
+  index index.html;
+
+  location / {
+    try_files $uri /index.html;
+  }
+
+  location /healthz {
+    proxy_pass http://127.0.0.1:8787;
+  }
+
+  location /multiplayer {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+}
+```
+
+## Process Supervision
+
+Run `npm start` under systemd, pm2, Docker, or the platform supervisor. The server handles `SIGINT`/`SIGTERM`, sends `serverShutdown` to connected clients, closes rooms, and exits.
+
+## Smoke Check
+
+```bash
+APP_URL=https://play.example.com/ \
+HEALTH_URL=https://play.example.com/healthz \
+WS_URL=wss://play.example.com/multiplayer \
+npm run smoke:public
+```
+
+The health response intentionally reports aggregate counts only: active rooms, connected clients, bot rooms, P2P rooms, reconnects, room errors, signaling count, rate-limit drops, and average reported RTT. It does not expose room codes, reconnect tokens, client IDs, or addresses.

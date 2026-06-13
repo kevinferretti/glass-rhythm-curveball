@@ -729,6 +729,15 @@ export class OnlineGameClient {
       return;
     }
 
+    if (message.type === "serverShutdown") {
+      this.ready = false;
+      this.status = message.message.toUpperCase();
+      if (this.peer || this.p2pDirectActive) {
+        this.closePeerConnection("SERVER SHUTDOWN");
+      }
+      return;
+    }
+
     if (message.type === "pong") {
       this.recordPong(message.clientTime, message.serverTime);
       return;
@@ -1257,6 +1266,7 @@ export class OnlineGameClient {
         type: "ping",
         id: this.pingId,
         clientTime: Date.now(),
+        rttMs: Math.round(this.rttMs),
       });
       this.pingId += 1;
     }, 1000);
@@ -1368,6 +1378,9 @@ export function getMultiplayerUrl(location: Location) {
   const params = new URLSearchParams(location.search);
   const explicit = params.get("ws");
   if (explicit) return explicit;
+
+  const configured = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_MULTIPLAYER_URL;
+  if (configured) return configured;
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const host = /^517\d$/.test(location.port) ? `${location.hostname}:8787` : location.host;

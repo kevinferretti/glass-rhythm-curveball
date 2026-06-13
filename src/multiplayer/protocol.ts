@@ -34,7 +34,7 @@ export type ClientReliableMessage =
   | { type: "requestRematch" }
   | { type: "p2pSignal"; signal: P2PSignal }
   | { type: "p2pDirectReady"; ready: boolean }
-  | { type: "ping"; id: number; clientTime: number };
+  | { type: "ping"; id: number; clientTime: number; rttMs?: number };
 
 export type ClientUnreliableMessage = {
   type: "input";
@@ -99,6 +99,7 @@ export type ServerReliableMessage =
   | { type: "p2pSignal"; roomCode: string; fromPlayerIndex: PlayerIndex; signal: P2PSignal }
   | { type: "playerDisconnected"; playerIndex: PlayerIndex; players: RoomPlayer[]; reconnectGraceMs: number }
   | { type: "playerLeft"; playerIndex: PlayerIndex; players: RoomPlayer[] }
+  | { type: "serverShutdown"; message: string }
   | { type: "pong"; id: number; clientTime: number; serverTime: number }
   | { type: "error"; code: string; message: string };
 

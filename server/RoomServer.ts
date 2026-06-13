@@ -1,6 +1,6 @@
-import { createServer, type Server as HttpServer } from "node:http";
+import { createServer, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { WebSocket, WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
 
 import { multiplayer } from "../src/config";
 import { GameSimulation } from "../src/game/GameSimulation";
@@ -31,12 +31,42 @@ type ServerOptions = {
   port?: number;
 };
 
+type RoomServerOptions = {
+  allowedOrigins?: string[];
+  maxMessageBytes?: number;
+  clientMessageLimit?: number;
+  clientMessageWindowMs?: number;
+  roomAttemptLimit?: number;
+  roomAttemptWindowMs?: number;
+  signalingLimit?: number;
+  signalingWindowMs?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  idleClientTimeoutMs?: number;
+  waitingRoomTimeoutMs?: number;
+  finishedRoomTimeoutMs?: number;
+  maxRoomLifetimeMs?: number;
+};
+
+type ResolvedRoomServerOptions = Required<RoomServerOptions>;
+
+type RateBucket = {
+  startedAt: number;
+  count: number;
+};
+
 type ClientConnection = {
   id: string;
   ws: WebSocket;
   sequence: number;
   lastReliableSequence: number;
   lastUnreliableSequence: number;
+  connectedAt: number;
+  lastMessageAt: number;
+  lastPongAt: number;
+  remoteAddress: string;
+  messageRate: RateBucket;
+  signalingRate: RateBucket;
   room?: Room;
   playerIndex?: PlayerIndex;
 };
@@ -58,7 +88,20 @@ type Room = {
   p2pDirectReady: [boolean, boolean];
   p2pDirectActive: boolean;
   rematchRequested: [boolean, boolean];
+  createdAt: number;
+  lastActivityAt: number;
+  finishedAt?: number;
   interval?: NodeJS.Timeout;
+};
+
+type ServerMetrics = {
+  reconnects: number;
+  roomErrors: number;
+  p2pSignals: number;
+  rateLimitDrops: number;
+  reportedRttTotalMs: number;
+  reportedRttSamples: number;
+  shutdownNotices: number;
 };
 
 const roomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -68,6 +111,25 @@ const snapshotIntervalTicks = Math.max(1, Math.round(networkTickRate / snapshotR
 const maxSessionDescriptionLength = 64 * 1024;
 const maxIceCandidateLength = 4096;
 const maxSignalFieldLength = 256;
+const defaultServerOptions: ResolvedRoomServerOptions = {
+  allowedOrigins: (process.env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  maxMessageBytes: Number(process.env.MAX_MESSAGE_BYTES ?? 96 * 1024),
+  clientMessageLimit: Number(process.env.CLIENT_MESSAGE_LIMIT ?? 240),
+  clientMessageWindowMs: Number(process.env.CLIENT_MESSAGE_WINDOW_MS ?? 1_000),
+  roomAttemptLimit: Number(process.env.ROOM_ATTEMPT_LIMIT ?? 20),
+  roomAttemptWindowMs: Number(process.env.ROOM_ATTEMPT_WINDOW_MS ?? 60_000),
+  signalingLimit: Number(process.env.SIGNALING_MESSAGE_LIMIT ?? 120),
+  signalingWindowMs: Number(process.env.SIGNALING_MESSAGE_WINDOW_MS ?? 10_000),
+  heartbeatIntervalMs: Number(process.env.HEARTBEAT_INTERVAL_MS ?? 10_000),
+  heartbeatTimeoutMs: Number(process.env.HEARTBEAT_TIMEOUT_MS ?? 30_000),
+  idleClientTimeoutMs: Number(process.env.IDLE_CLIENT_TIMEOUT_MS ?? 60_000),
+  waitingRoomTimeoutMs: Number(process.env.WAITING_ROOM_TIMEOUT_MS ?? 5 * 60_000),
+  finishedRoomTimeoutMs: Number(process.env.FINISHED_ROOM_TIMEOUT_MS ?? 2 * 60_000),
+  maxRoomLifetimeMs: Number(process.env.MAX_ROOM_LIFETIME_MS ?? 2 * 60 * 60_000),
+};
 
 function roomPlayers(room: Room): RoomPlayer[] {
   return room.players.map((slot, index) => ({
@@ -151,18 +213,63 @@ function roomHasClaimedHuman(room: Room) {
   return room.players.some((slot) => !slot.bot && Boolean(slot.connection || slot.reconnectToken));
 }
 
+function resolveServerOptions(options: RoomServerOptions): ResolvedRoomServerOptions {
+  return {
+    ...defaultServerOptions,
+    ...options,
+    allowedOrigins: options.allowedOrigins ?? defaultServerOptions.allowedOrigins,
+  };
+}
+
+function createRateBucket(now = Date.now()): RateBucket {
+  return { startedAt: now, count: 0 };
+}
+
+function allowRate(bucket: RateBucket, limit: number, windowMs: number, now = Date.now()) {
+  if (now - bucket.startedAt >= windowMs) {
+    bucket.startedAt = now;
+    bucket.count = 0;
+  }
+  bucket.count += 1;
+  return bucket.count <= limit;
+}
+
+function rawMessageSize(raw: RawData) {
+  if (typeof raw === "string") return Buffer.byteLength(raw);
+  if (Array.isArray(raw)) return raw.reduce((total, item) => total + item.byteLength, 0);
+  return raw.byteLength;
+}
+
+function safeNumber(value: number) {
+  return Number.isFinite(value) ? value : 0;
+}
+
 export class CurveballRoomServer {
   private readonly httpServer: HttpServer;
   private readonly wsServer: WebSocketServer;
+  private readonly options: ResolvedRoomServerOptions;
+  private readonly clients = new Set<ClientConnection>();
   private readonly rooms = new Map<string, Room>();
+  private readonly roomAttemptRates = new Map<string, RateBucket>();
+  private readonly metrics: ServerMetrics = {
+    reconnects: 0,
+    roomErrors: 0,
+    p2pSignals: 0,
+    rateLimitDrops: 0,
+    reportedRttTotalMs: 0,
+    reportedRttSamples: 0,
+    shutdownNotices: 0,
+  };
+  private readonly maintenanceInterval: NodeJS.Timeout;
   private nextClientId = 1;
   private closing = false;
 
-  constructor() {
+  constructor(options: RoomServerOptions = {}) {
+    this.options = resolveServerOptions(options);
     this.httpServer = createServer((request, response) => {
       if (request.url === "/healthz") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ ok: true, rooms: this.rooms.size }));
+        response.end(JSON.stringify(this.healthSnapshot()));
         return;
       }
 
@@ -170,11 +277,14 @@ export class CurveballRoomServer {
       response.end("Not found");
     });
 
-    this.wsServer = new WebSocketServer({ server: this.httpServer, path: "/multiplayer" });
+    this.wsServer = new WebSocketServer({ server: this.httpServer, path: "/multiplayer", maxPayload: this.options.maxMessageBytes });
     this.wsServer.on("connection", (ws, request) => {
       request.socket.setNoDelay(true);
-      this.acceptConnection(ws);
+      this.acceptConnection(ws, request);
     });
+    this.maintenanceInterval = setInterval(() => {
+      this.maintainConnectionsAndRooms();
+    }, Math.max(this.options.heartbeatIntervalMs, 1_000));
   }
 
   listen(options: ServerOptions = {}) {
@@ -191,6 +301,11 @@ export class CurveballRoomServer {
 
   close() {
     this.closing = true;
+    clearInterval(this.maintenanceInterval);
+    for (const client of this.clients) {
+      this.send(client, "reliable", { type: "serverShutdown", message: "Server is shutting down." });
+      this.metrics.shutdownNotices += 1;
+    }
     for (const room of this.rooms.values()) {
       this.stopRoom(room);
       for (const slot of room.players) {
@@ -198,8 +313,8 @@ export class CurveballRoomServer {
       }
     }
 
-    for (const client of this.wsServer.clients) {
-      client.close();
+    for (const client of this.clients) {
+      client.ws.close(1001, "server_shutdown");
     }
 
     return new Promise<void>((resolve, reject) => {
@@ -219,15 +334,30 @@ export class CurveballRoomServer {
     });
   }
 
-  private acceptConnection(ws: WebSocket) {
+  private acceptConnection(ws: WebSocket, request: IncomingMessage) {
+    if (!this.originIsAllowed(request.headers.origin)) {
+      this.log("ws_origin_rejected", { origin: request.headers.origin ?? "", remoteAddress: request.socket.remoteAddress ?? "" });
+      ws.close(1008, "origin_not_allowed");
+      return;
+    }
+
+    const now = Date.now();
     const client: ClientConnection = {
       id: `${this.nextClientId}`,
       ws,
       sequence: 0,
       lastReliableSequence: -1,
       lastUnreliableSequence: -1,
+      connectedAt: now,
+      lastMessageAt: now,
+      lastPongAt: now,
+      remoteAddress: request.socket.remoteAddress ?? "unknown",
+      messageRate: createRateBucket(now),
+      signalingRate: createRateBucket(now),
     };
     this.nextClientId += 1;
+    this.clients.add(client);
+    this.log("client_connected", { clientId: client.id, remoteAddress: client.remoteAddress });
 
     this.send(client, "reliable", {
       type: "hello",
@@ -238,26 +368,47 @@ export class CurveballRoomServer {
     });
 
     ws.on("message", (raw) => {
-      this.handleRawMessage(client, raw.toString());
+      this.handleRawMessage(client, raw);
+    });
+    ws.on("pong", () => {
+      client.lastPongAt = Date.now();
     });
     ws.on("close", (_code, reason) => {
+      this.clients.delete(client);
       this.removeClient(client, reason.toString() === "leave");
+      this.log("client_closed", { clientId: client.id, reason: reason.toString() });
     });
     ws.on("error", () => {
+      this.clients.delete(client);
       this.removeClient(client);
     });
   }
 
-  private handleRawMessage(client: ClientConnection, raw: string) {
+  private handleRawMessage(client: ClientConnection, raw: RawData) {
+    client.lastMessageAt = Date.now();
+    if (rawMessageSize(raw) > this.options.maxMessageBytes) {
+      this.metrics.roomErrors += 1;
+      this.log("message_rejected", { clientId: client.id, reason: "message_too_large", bytes: rawMessageSize(raw) });
+      this.sendError(client, "message_too_large", "Message exceeded the server size limit.");
+      client.ws.close(1009, "message_too_large");
+      return;
+    }
+
+    if (!this.allowClientMessage(client)) return;
+
     let envelope: ClientEnvelope;
     try {
-      envelope = JSON.parse(raw) as ClientEnvelope;
+      envelope = JSON.parse(raw.toString()) as ClientEnvelope;
     } catch {
+      this.metrics.roomErrors += 1;
+      this.log("message_rejected", { clientId: client.id, reason: "bad_json" });
       this.sendError(client, "bad_json", "Message was not valid JSON.");
       return;
     }
 
     if (envelope.protocolVersion !== protocolVersion || !envelope.message) {
+      this.metrics.roomErrors += 1;
+      this.log("message_rejected", { clientId: client.id, reason: "bad_protocol" });
       this.sendError(client, "bad_protocol", "Protocol version did not match.");
       return;
     }
@@ -275,12 +426,16 @@ export class CurveballRoomServer {
 
   private handleMessage(client: ClientConnection, message: ClientMessage) {
     if (message.type === "createRoom") {
+      if (!this.allowRoomAttempt(client, "createRoom")) return;
       this.createRoom(client);
     } else if (message.type === "createBotRoom") {
+      if (!this.allowRoomAttempt(client, "createBotRoom")) return;
       this.createBotRoom(client);
     } else if (message.type === "joinRoom") {
+      if (!this.allowRoomAttempt(client, "joinRoom")) return;
       this.joinRoom(client, message.roomCode);
     } else if (message.type === "resumeRoom") {
+      if (!this.allowRoomAttempt(client, "resumeRoom")) return;
       this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
     } else if (message.type === "leaveRoom") {
       this.leaveRoom(client);
@@ -293,6 +448,10 @@ export class CurveballRoomServer {
     } else if (message.type === "input") {
       this.updateInput(client, message.input);
     } else if (message.type === "ping") {
+      if (typeof message.rttMs === "number" && Number.isFinite(message.rttMs) && message.rttMs >= 0) {
+        this.metrics.reportedRttTotalMs += message.rttMs;
+        this.metrics.reportedRttSamples += 1;
+      }
       this.send(client, "reliable", {
         type: "pong",
         id: message.id,
@@ -302,7 +461,34 @@ export class CurveballRoomServer {
     }
   }
 
+  private allowClientMessage(client: ClientConnection) {
+    if (allowRate(client.messageRate, this.options.clientMessageLimit, this.options.clientMessageWindowMs)) return true;
+    this.metrics.rateLimitDrops += 1;
+    this.log("rate_limit_drop", { clientId: client.id, bucket: "client_messages" });
+    this.sendError(client, "rate_limited", "Too many messages were sent too quickly.");
+    return false;
+  }
+
+  private allowRoomAttempt(client: ClientConnection, action: string) {
+    const bucket = this.roomAttemptRates.get(client.remoteAddress) ?? createRateBucket();
+    this.roomAttemptRates.set(client.remoteAddress, bucket);
+    if (allowRate(bucket, this.options.roomAttemptLimit, this.options.roomAttemptWindowMs)) return true;
+    this.metrics.rateLimitDrops += 1;
+    this.log("rate_limit_drop", { clientId: client.id, remoteAddress: client.remoteAddress, bucket: "room_attempts", action });
+    this.sendError(client, "rate_limited", "Too many room attempts were sent too quickly.");
+    return false;
+  }
+
+  private allowSignalingMessage(client: ClientConnection) {
+    if (allowRate(client.signalingRate, this.options.signalingLimit, this.options.signalingWindowMs)) return true;
+    this.metrics.rateLimitDrops += 1;
+    this.log("rate_limit_drop", { clientId: client.id, bucket: "p2p_signaling" });
+    this.sendError(client, "rate_limited", "Too many P2P signaling messages were sent too quickly.");
+    return false;
+  }
+
   private relayP2PSignal(client: ClientConnection, signal: P2PSignal | undefined) {
+    if (!this.allowSignalingMessage(client)) return;
     if (!client.room || client.playerIndex === undefined) {
       this.sendError(client, "not_in_room", "Client must be in a room before sending P2P signaling.");
       return;
@@ -310,6 +496,8 @@ export class CurveballRoomServer {
 
     const normalizedSignal = sanitizeP2PSignal(signal);
     if (!normalizedSignal) {
+      this.metrics.roomErrors += 1;
+      this.log("p2p_signal_rejected", { clientId: client.id, reason: "bad_signal" });
       this.sendError(client, "bad_signal", "P2P signaling payload was not valid.");
       return;
     }
@@ -317,14 +505,23 @@ export class CurveballRoomServer {
     const remoteIndex = (client.playerIndex === 0 ? 1 : 0) as PlayerIndex;
     const remoteSlot = client.room.players[remoteIndex];
     if (remoteSlot.bot) {
+      this.metrics.roomErrors += 1;
       this.sendError(client, "p2p_unavailable", "P2P signaling is only available between two human peers.");
       return;
     }
     if (!remoteSlot.connection) {
+      this.metrics.roomErrors += 1;
       this.sendError(client, "peer_unavailable", "The remote peer is not connected.");
       return;
     }
 
+    this.touchRoom(client.room);
+    this.metrics.p2pSignals += 1;
+    this.log("p2p_signal_relayed", {
+      roomCode: client.room.code,
+      fromPlayerIndex: client.playerIndex,
+      signalKind: normalizedSignal.kind,
+    });
     this.send(remoteSlot.connection, "reliable", {
       type: "p2pSignal",
       roomCode: client.room.code,
@@ -350,6 +547,7 @@ export class CurveballRoomServer {
     }
 
     room.p2pDirectReady[client.playerIndex] = Boolean(ready);
+    this.touchRoom(room);
     if (!ready) {
       room.p2pDirectActive = false;
       return;
@@ -357,6 +555,7 @@ export class CurveballRoomServer {
     if (room.p2pDirectActive || !room.p2pDirectReady[0] || !room.p2pDirectReady[1]) return;
 
     room.p2pDirectActive = true;
+    this.log("p2p_direct_started", { roomCode: room.code });
     this.stopRoom(room);
     this.broadcast(room, "reliable", {
       type: "p2pDirectStarted",
@@ -373,6 +572,7 @@ export class CurveballRoomServer {
       return;
     }
 
+    const now = Date.now();
     const room: Room = {
       code: this.createRoomCode(),
       simulation: new GameSimulation(),
@@ -382,8 +582,11 @@ export class CurveballRoomServer {
       p2pDirectReady: [false, false],
       p2pDirectActive: false,
       rematchRequested: [false, false],
+      createdAt: now,
+      lastActivityAt: now,
     };
     this.rooms.set(room.code, room);
+    this.log("room_created", { roomCode: room.code, clientId: client.id, bot: false });
 
     client.room = room;
     client.playerIndex = 0;
@@ -416,6 +619,7 @@ export class CurveballRoomServer {
       return;
     }
 
+    const now = Date.now();
     const room: Room = {
       code: this.createRoomCode(),
       simulation: new GameSimulation(),
@@ -425,8 +629,11 @@ export class CurveballRoomServer {
       p2pDirectReady: [false, false],
       p2pDirectActive: false,
       rematchRequested: [false, false],
+      createdAt: now,
+      lastActivityAt: now,
     };
     this.rooms.set(room.code, room);
+    this.log("room_created", { roomCode: room.code, clientId: client.id, bot: true });
 
     client.room = room;
     client.playerIndex = 0;
@@ -483,6 +690,8 @@ export class CurveballRoomServer {
 
     const playerIndex = index as PlayerIndex;
     room.players[playerIndex] = { connection: client, reconnectToken: createReconnectToken() };
+    this.touchRoom(room);
+    this.log("room_joined", { roomCode: room.code, clientId: client.id, playerIndex });
     client.room = room;
     client.playerIndex = playerIndex;
     client.sequence = 0;
@@ -541,6 +750,9 @@ export class CurveballRoomServer {
     client.room = room;
     client.playerIndex = playerIndex;
     client.sequence = 0;
+    this.metrics.reconnects += 1;
+    this.touchRoom(room);
+    this.log("room_resumed", { roomCode: room.code, clientId: client.id, playerIndex });
 
     this.send(client, "reliable", {
       type: "roomResumed",
@@ -583,6 +795,7 @@ export class CurveballRoomServer {
     }
 
     room.rematchRequested[client.playerIndex] = true;
+    this.touchRoom(room);
     if (room.players[0].bot) room.rematchRequested[0] = true;
     if (room.players[1].bot) room.rematchRequested[1] = true;
 
@@ -598,6 +811,8 @@ export class CurveballRoomServer {
     room.rematchRequested = [false, false];
     room.inputs = [createQueuedPlayerInput(), createQueuedPlayerInput()];
     const events = room.simulation.restartMatch();
+    room.finishedAt = undefined;
+    this.log("rematch_started", { roomCode: room.code });
     this.broadcast(room, "reliable", {
       type: "rematchStarted",
       roomCode: room.code,
@@ -618,6 +833,7 @@ export class CurveballRoomServer {
     const current = client.room.inputs[client.playerIndex];
     const paddle = client.playerIndex === 0 ? client.room.simulation.player : client.room.simulation.bot;
     client.room.inputs[client.playerIndex] = queuePlayerInput(input, current, paddle);
+    this.touchRoom(client.room);
   }
 
   private startRoom(room: Room) {
@@ -660,6 +876,10 @@ export class CurveballRoomServer {
     room.tick += 1;
 
     if (events.length > 0) {
+      if (events.some((event) => event.type === "matchEnd")) {
+        room.finishedAt = Date.now();
+        this.log("match_finished", { roomCode: room.code });
+      }
       this.broadcast(room, "reliable", {
         type: "events",
         roomCode: room.code,
@@ -714,8 +934,10 @@ export class CurveballRoomServer {
       slot.cleanupTimer = undefined;
       if (!roomHasClaimedHuman(room)) {
         this.rooms.delete(room.code);
+        this.log("room_closed", { roomCode: room.code, reason: "last_player_left" });
         return;
       }
+      this.log("player_left", { roomCode: room.code, playerIndex, intentional: true });
       this.broadcast(room, "reliable", {
         type: "playerLeft",
         playerIndex,
@@ -724,6 +946,7 @@ export class CurveballRoomServer {
       return;
     }
 
+    this.log("player_disconnected", { roomCode: room.code, playerIndex, reconnectGraceMs: multiplayer.reconnectGraceMs });
     this.broadcast(room, "reliable", {
       type: "playerDisconnected",
       playerIndex,
@@ -740,9 +963,11 @@ export class CurveballRoomServer {
 
       if (!roomHasClaimedHuman(room)) {
         this.rooms.delete(room.code);
+        this.log("room_closed", { roomCode: room.code, reason: "reconnect_grace_expired" });
         return;
       }
 
+      this.log("player_left", { roomCode: room.code, playerIndex, intentional: false });
       this.broadcast(room, "reliable", {
         type: "playerLeft",
         playerIndex,
@@ -753,6 +978,118 @@ export class CurveballRoomServer {
 
   private roomIsReady(room: Room) {
     return Boolean((room.players[0].connection || room.players[0].bot) && (room.players[1].connection || room.players[1].bot));
+  }
+
+  private touchRoom(room: Room) {
+    room.lastActivityAt = Date.now();
+  }
+
+  private maintainConnectionsAndRooms() {
+    const now = Date.now();
+    for (const client of this.clients) {
+      if (now - client.lastPongAt > this.options.heartbeatTimeoutMs) {
+        this.log("client_heartbeat_timeout", { clientId: client.id });
+        client.ws.terminate();
+        continue;
+      }
+      if (!client.room && now - client.connectedAt > this.options.idleClientTimeoutMs) {
+        this.sendError(client, "idle_timeout", "Connection was idle for too long.");
+        this.log("client_idle_timeout", { clientId: client.id });
+        client.ws.close(1000, "idle_timeout");
+        continue;
+      }
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.ping();
+      }
+    }
+
+    for (const room of [...this.rooms.values()]) {
+      if (!roomHasClaimedHuman(room)) {
+        this.closeRoom(room, "abandoned", false);
+        continue;
+      }
+
+      if (now - room.createdAt > this.options.maxRoomLifetimeMs) {
+        this.closeRoom(room, "max_lifetime", true);
+        continue;
+      }
+
+      if (!this.roomIsReady(room) && now - room.createdAt > this.options.waitingRoomTimeoutMs) {
+        this.closeRoom(room, "waiting_timeout", true);
+        continue;
+      }
+
+      if (room.simulation.state.winner) {
+        room.finishedAt ??= now;
+        if (now - room.finishedAt > this.options.finishedRoomTimeoutMs) {
+          this.closeRoom(room, "finished_timeout", true);
+        }
+      } else {
+        room.finishedAt = undefined;
+      }
+    }
+  }
+
+  private closeRoom(room: Room, reason: string, notifyClients: boolean) {
+    this.stopRoom(room);
+    this.clearP2PDirect(room);
+    for (const slot of room.players) {
+      clearSlotCleanup(slot);
+      const connection = slot.connection;
+      slot.connection = undefined;
+      slot.reconnectToken = undefined;
+      slot.disconnectedAt = undefined;
+      slot.cleanupTimer = undefined;
+      if (!connection) continue;
+      connection.room = undefined;
+      connection.playerIndex = undefined;
+      if (notifyClients) {
+        this.sendError(connection, "room_closed", `Room closed: ${reason}.`);
+        connection.ws.close(1000, reason);
+      }
+    }
+    this.rooms.delete(room.code);
+    this.log("room_closed", { roomCode: room.code, reason });
+  }
+
+  private healthSnapshot() {
+    let botRooms = 0;
+    let p2pRooms = 0;
+    for (const room of this.rooms.values()) {
+      if (room.players.some((slot) => slot.bot)) botRooms += 1;
+      if (room.p2pDirectActive) p2pRooms += 1;
+    }
+    return {
+      ok: true,
+      activeRooms: this.rooms.size,
+      connectedClients: this.clients.size,
+      botRooms,
+      p2pRooms,
+      reconnects: this.metrics.reconnects,
+      roomErrors: this.metrics.roomErrors,
+      p2pSignals: this.metrics.p2pSignals,
+      rateLimitDrops: this.metrics.rateLimitDrops,
+      averageReportedRttMs:
+        this.metrics.reportedRttSamples > 0 ? Math.round(this.metrics.reportedRttTotalMs / this.metrics.reportedRttSamples) : null,
+      shutdownNotices: this.metrics.shutdownNotices,
+    };
+  }
+
+  private originIsAllowed(origin: string | undefined) {
+    if (this.options.allowedOrigins.length === 0) return true;
+    if (!origin) return false;
+    return this.options.allowedOrigins.includes(origin);
+  }
+
+  private log(event: string, fields: Record<string, unknown> = {}) {
+    console.log(
+      JSON.stringify({
+        level: "info",
+        event,
+        time: new Date().toISOString(),
+        ...fields,
+      }),
+    );
   }
 
   private clearP2PDirect(room: Room) {
