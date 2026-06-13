@@ -47,7 +47,7 @@
 - Online feel should come from local prediction, opponent paddle interpolation, authoritative event fast-forward, and small visual correction blending rather than streaming rendered positions from the server.
 - Solo online bot rooms should use the same WebSocket/server-authoritative path as multiplayer so one person can test network feel without needing a second player.
 - Online rooms reserve disconnected player slots briefly with reconnect tokens so transient network loss does not immediately end a match.
-- Online authoritative paddle movement is speed-capped and target-clamped on both the server and browser predictor; local practice can keep direct pointer snapping.
+- Online authoritative human paddle movement is target-clamped and capped on both the server and browser predictor with a modestly faster-than-practice response; solo online bot rooms keep the deterministic bot's practice movement profile for feel comparisons.
 
 ## Deferred
 

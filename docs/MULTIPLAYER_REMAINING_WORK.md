@@ -47,7 +47,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Add counters for held snapshots, ignored stale packets, and duplicate predicted event suppression.
 - [x] Add a simple manual test script for solo bot mode: open URL, serve, move aggressively, observe debug values, note feel.
   See `docs/NETWORK_FEEL_MANUAL_TEST.md`.
-- [ ] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
+- [x] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
+  Human online paddles now use `28` max speed and `520` max acceleration, while solo online bot rooms keep the deterministic bot's practice-mode movement profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or reverting to near-teleport caps.
 - [ ] Tune opponent interpolation delay bounds after local control feels right.
 - [ ] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
 - [ ] Decide whether online practice and ranked should use identical paddle physicality.

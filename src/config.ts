@@ -45,8 +45,8 @@ export const physics = {
 };
 
 export const multiplayer = {
-  maxPaddleSpeed: 96,
-  maxPaddleAcceleration: 2_400,
+  maxPaddleSpeed: 28,
+  maxPaddleAcceleration: 520,
   reconnectGraceMs: 30_000,
   reconnectBaseDelayMs: 450,
   reconnectMaxDelayMs: 5_000,

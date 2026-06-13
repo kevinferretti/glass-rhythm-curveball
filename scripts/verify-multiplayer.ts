@@ -1,7 +1,8 @@
 import WebSocket from "ws";
 
 import { CurveballRoomServer } from "../server/RoomServer";
-import { arena, multiplayer } from "../src/config";
+import { arena, multiplayer, paddles } from "../src/config";
+import { GameSimulation } from "../src/game/GameSimulation";
 import {
   makeEnvelope,
   networkTickRate,
@@ -75,6 +76,86 @@ class TestClient {
     this.socket.close();
   }
 }
+
+const fixedDt = 1 / networkTickRate;
+
+function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
+  const simulation = new GameSimulation();
+  const [targetX] = simulation.getPaddleLimit(simulation.player);
+  const settleDistance = 0.05;
+  let firstMovementTick = 0;
+  let settleTick = 0;
+  let maxObservedSpeed = 0;
+
+  for (let tick = 0; tick < networkTickRate; tick += 1) {
+    simulation.updateFixed(
+      fixedDt,
+      [
+        {
+          targetX,
+          targetY: 0,
+          pointerActive: true,
+          actionPressed: false,
+          maxSpeed,
+          maxAcceleration,
+        },
+        {
+          targetX: 0,
+          targetY: 0,
+          pointerActive: false,
+          actionPressed: false,
+        },
+      ],
+      tick,
+    );
+
+    const movedDistance = Math.abs(simulation.player.pos.x);
+    if (!firstMovementTick && movedDistance > 0.0001) {
+      firstMovementTick = tick + 1;
+    }
+    if (!settleTick && Math.abs(targetX - simulation.player.pos.x) <= settleDistance) {
+      settleTick = tick + 1;
+    }
+    maxObservedSpeed = Math.max(maxObservedSpeed, lengthVec2(simulation.player.vel));
+  }
+
+  return {
+    firstMovementTick,
+    settleTick,
+    maxObservedSpeed,
+  };
+}
+
+function assertOnlinePaddleFeelProfile() {
+  const practice = measurePaddleStepResponse(paddles.maxSpeed, paddles.maxAcceleration);
+  const online = measurePaddleStepResponse(multiplayer.maxPaddleSpeed, multiplayer.maxPaddleAcceleration);
+  const maxTeleportLeadTicks = Math.round(networkTickRate * 0.085);
+  const minimumOnlineSettleTick = practice.settleTick - maxTeleportLeadTicks;
+
+  if (!online.firstMovementTick) {
+    throw new Error(`Online paddle did not start moving during the feel profile: ${JSON.stringify({ practice, online })}`);
+  }
+  if (!online.settleTick || !practice.settleTick) {
+    throw new Error(`Paddle feel profile did not settle: ${JSON.stringify({ practice, online })}`);
+  }
+  if (online.settleTick > practice.settleTick) {
+    throw new Error(`Online paddle response is slower than practice: ${JSON.stringify({ practice, online })}`);
+  }
+  if (online.settleTick < minimumOnlineSettleTick) {
+    throw new Error(
+      `Online paddle response is too close to teleport movement: ${JSON.stringify({
+        practice,
+        online,
+        minimumOnlineSettleTick,
+      })}`,
+    );
+  }
+  if (online.maxObservedSpeed > multiplayer.maxPaddleSpeed + 0.001) {
+    throw new Error(`Online paddle exceeded its configured speed cap: ${JSON.stringify({ online, multiplayer })}`);
+  }
+}
+
+assertOnlinePaddleFeelProfile();
 
 const server = new CurveballRoomServer();
 const { port } = await server.listen({ host: "127.0.0.1", port: 0 });

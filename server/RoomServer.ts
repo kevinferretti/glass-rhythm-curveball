@@ -494,7 +494,6 @@ export class CurveballRoomServer {
         if (room.simulation.state.serving && room.simulation.getServingPlayerIndex() === index) {
           botInput.actionPressed = true;
         }
-        botInput.maxSpeed = multiplayer.maxPaddleSpeed;
         return botInput;
       }
 
