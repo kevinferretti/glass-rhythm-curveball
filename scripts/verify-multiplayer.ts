@@ -73,6 +73,10 @@ class TestClient {
     });
   }
 
+  countMessages(predicate: MessagePredicate) {
+    return this.messages.filter(predicate).length;
+  }
+
   send(channel: TransportChannel, message: ClientMessage) {
     this.socket.send(JSON.stringify(makeEnvelope(channel, this.sequence, message)));
     this.sequence += 1;
@@ -84,6 +88,12 @@ class TestClient {
 }
 
 const fixedDt = 1 / networkTickRate;
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
   const simulation = new GameSimulation();
@@ -228,6 +238,8 @@ const first = new TestClient(url);
 const second = new TestClient(url);
 let resumedSecond: TestClient | undefined;
 let botClient: TestClient | undefined;
+let p2pHost: TestClient | undefined;
+let p2pGuest: TestClient | undefined;
 
 try {
   await first.waitForOpen();
@@ -427,6 +439,88 @@ try {
     "second roomReady after resume",
   );
 
+  p2pHost = new TestClient(url);
+  p2pGuest = new TestClient(url);
+  await p2pHost.waitForOpen();
+  await p2pHost.waitFor((message) => message.type === "hello", "P2P host hello");
+  p2pHost.send("reliable", { type: "createRoom" });
+  const p2pCreated = await p2pHost.waitFor((message) => message.type === "roomCreated", "P2P roomCreated");
+  if (p2pCreated.type !== "roomCreated") throw new Error("Unexpected P2P room creation response.");
+
+  await p2pGuest.waitForOpen();
+  await p2pGuest.waitFor((message) => message.type === "hello", "P2P guest hello");
+  p2pGuest.send("reliable", { type: "joinRoom", roomCode: p2pCreated.roomCode });
+  await p2pGuest.waitFor((message) => message.type === "roomJoined", "P2P roomJoined");
+  await p2pHost.waitFor((message) => message.type === "roomReady" && message.roomCode === p2pCreated.roomCode, "P2P host roomReady");
+  await p2pGuest.waitFor((message) => message.type === "roomReady" && message.roomCode === p2pCreated.roomCode, "P2P guest roomReady");
+
+  p2pHost.send("reliable", { type: "p2pDirectReady", ready: true });
+  p2pHost.send("unreliableSequenced", {
+    type: "input",
+    tick: 1,
+    input: {
+      targetX: 1.1,
+      targetY: 0.4,
+      pointerActive: true,
+      actionPressed: true,
+    },
+  });
+  const singlePeerServe = await p2pHost.waitFor(
+    (message) => message.type === "events" && message.roomCode === p2pCreated.roomCode && message.events.some((event) => event.type === "serve"),
+    "single-peer direct-ready should not stop server authority",
+  );
+  if (singlePeerServe.type !== "events" || singlePeerServe.model.state.serving || Math.abs(singlePeerServe.model.ball.vel.z) <= 0) {
+    throw new Error(`Server authority stopped before both P2P peers were ready: ${JSON.stringify(singlePeerServe)}`);
+  }
+
+  p2pGuest.send("reliable", { type: "p2pDirectReady", ready: true });
+  const p2pStarted = await p2pHost.waitFor(
+    (message) => message.type === "p2pDirectStarted" && message.roomCode === p2pCreated.roomCode,
+    "P2P direct started",
+  );
+  if (p2pStarted.type !== "p2pDirectStarted") throw new Error("Unexpected P2P direct-start response.");
+  await p2pGuest.waitFor(
+    (message) => message.type === "p2pDirectStarted" && message.roomCode === p2pCreated.roomCode,
+    "P2P guest direct started",
+  );
+
+  const gameplayBeforeDirectInput = p2pHost.countMessages(
+    (message) => message.type === "events" || message.type === "snapshot" || message.type === "paddleSample",
+  );
+  p2pHost.send("unreliableSequenced", {
+    type: "input",
+    tick: p2pStarted.tick + 1,
+    input: {
+      targetX: -2,
+      targetY: 2,
+      pointerActive: true,
+      actionPressed: true,
+    },
+  });
+  p2pGuest.send("unreliableSequenced", {
+    type: "input",
+    tick: p2pStarted.tick + 1,
+    input: {
+      targetX: 2,
+      targetY: -2,
+      pointerActive: true,
+      actionPressed: true,
+    },
+  });
+  await wait(180);
+  const gameplayAfterDirectInput = p2pHost.countMessages(
+    (message) => message.type === "events" || message.type === "snapshot" || message.type === "paddleSample",
+  );
+  if (gameplayAfterDirectInput !== gameplayBeforeDirectInput) {
+    throw new Error("Server continued sending authoritative gameplay messages after both peers entered P2P direct mode.");
+  }
+
+  p2pHost.send("reliable", { type: "p2pSignal", signal: { kind: "peerReady", ready: false } });
+  await p2pGuest.waitFor(
+    (message) => message.type === "p2pSignal" && message.roomCode === p2pCreated.roomCode && message.signal.kind === "peerReady" && !message.signal.ready,
+    "P2P signaling after direct start",
+  );
+
   botClient = new TestClient(url);
   await botClient.waitForOpen();
   const botHello = await botClient.waitFor((message) => message.type === "hello", "bot hello");
@@ -477,5 +571,7 @@ try {
   second.close();
   resumedSecond?.close();
   botClient?.close();
+  p2pHost?.close();
+  p2pGuest?.close();
   await server.close();
 }

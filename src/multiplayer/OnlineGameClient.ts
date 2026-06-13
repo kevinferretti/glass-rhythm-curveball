@@ -497,6 +497,12 @@ export class OnlineGameClient {
       return;
     }
 
+    if (message.type === "p2pDirectStarted") {
+      this.players = message.players;
+      this.p2pStatus = this.p2pDirectActive ? "DIRECT CONFIRMED" : "DIRECT READY";
+      return;
+    }
+
     if (message.type === "paddleSample") {
       this.recordPaddleSamples(message.paddles, message.tick, message.serverTime);
       return;
@@ -659,6 +665,7 @@ export class OnlineGameClient {
 
     this.p2pDirectActive = true;
     this.p2pStatus = "DIRECT";
+    this.send("reliable", { type: "p2pDirectReady", ready: true });
     this.localInputHistory.clear();
     this.predictedEventsByTick.clear();
     this.remotePaddleSamples.splice(0);
@@ -733,6 +740,9 @@ export class OnlineGameClient {
 
   private closePeerConnection(status: string) {
     const peer = this.peer;
+    if (this.p2pDirectActive) {
+      this.send("reliable", { type: "p2pDirectReady", ready: false });
+    }
     this.peer = undefined;
     this.p2pHostRoom = undefined;
     this.p2pDirectActive = false;

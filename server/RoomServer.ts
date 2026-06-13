@@ -55,6 +55,8 @@ type Room = {
   tick: number;
   players: [PlayerSlot, PlayerSlot];
   inputs: [QueuedPlayerInput, QueuedPlayerInput];
+  p2pDirectReady: [boolean, boolean];
+  p2pDirectActive: boolean;
   interval?: NodeJS.Timeout;
 };
 
@@ -277,6 +279,8 @@ export class CurveballRoomServer {
       this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
     } else if (message.type === "p2pSignal") {
       this.relayP2PSignal(client, message.signal);
+    } else if (message.type === "p2pDirectReady") {
+      this.updateP2PDirectReady(client, message.ready);
     } else if (message.type === "input") {
       this.updateInput(client, message.input);
     } else if (message.type === "ping") {
@@ -320,6 +324,40 @@ export class CurveballRoomServer {
     });
   }
 
+  private updateP2PDirectReady(client: ClientConnection, ready: boolean) {
+    if (!client.room || client.playerIndex === undefined) {
+      this.sendError(client, "not_in_room", "Client must be in a room before confirming P2P direct readiness.");
+      return;
+    }
+
+    const room = client.room;
+    if (room.players.some((slot) => slot.bot)) {
+      this.sendError(client, "p2p_unavailable", "P2P direct mode is only available between two human peers.");
+      return;
+    }
+    if (!this.roomIsReady(room)) {
+      this.sendError(client, "peer_unavailable", "Both peers must be connected before P2P direct mode can start.");
+      return;
+    }
+
+    room.p2pDirectReady[client.playerIndex] = Boolean(ready);
+    if (!ready) {
+      room.p2pDirectActive = false;
+      return;
+    }
+    if (room.p2pDirectActive || !room.p2pDirectReady[0] || !room.p2pDirectReady[1]) return;
+
+    room.p2pDirectActive = true;
+    this.stopRoom(room);
+    this.broadcast(room, "reliable", {
+      type: "p2pDirectStarted",
+      roomCode: room.code,
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+    });
+  }
+
   private createRoom(client: ClientConnection) {
     if (client.room) {
       this.sendError(client, "already_in_room", "Client is already in a room.");
@@ -332,6 +370,8 @@ export class CurveballRoomServer {
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, {}],
       inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
+      p2pDirectReady: [false, false],
+      p2pDirectActive: false,
     };
     this.rooms.set(room.code, room);
 
@@ -372,6 +412,8 @@ export class CurveballRoomServer {
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, { bot: true }],
       inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
+      p2pDirectReady: [false, false],
+      p2pDirectActive: false,
     };
     this.rooms.set(room.code, room);
 
@@ -515,12 +557,14 @@ export class CurveballRoomServer {
 
   private updateInput(client: ClientConnection, input: PlayerInput) {
     if (!client.room || client.playerIndex === undefined) return;
+    if (client.room.p2pDirectActive) return;
     const current = client.room.inputs[client.playerIndex];
     const paddle = client.playerIndex === 0 ? client.room.simulation.player : client.room.simulation.bot;
     client.room.inputs[client.playerIndex] = queuePlayerInput(input, current, paddle);
   }
 
   private startRoom(room: Room) {
+    if (room.p2pDirectActive) return;
     if (room.interval) return;
     room.interval = setInterval(() => {
       this.stepRoom(room);
@@ -534,6 +578,10 @@ export class CurveballRoomServer {
   }
 
   private stepRoom(room: Room) {
+    if (room.p2pDirectActive) {
+      this.stopRoom(room);
+      return;
+    }
     if (!this.roomIsReady(room)) {
       this.stopRoom(room);
       return;
@@ -597,6 +645,7 @@ export class CurveballRoomServer {
     client.room = undefined;
     client.playerIndex = undefined;
     this.stopRoom(room);
+    this.clearP2PDirect(room);
 
     if (this.closing) return;
 
@@ -634,6 +683,11 @@ export class CurveballRoomServer {
 
   private roomIsReady(room: Room) {
     return Boolean((room.players[0].connection || room.players[0].bot) && (room.players[1].connection || room.players[1].bot));
+  }
+
+  private clearP2PDirect(room: Room) {
+    room.p2pDirectReady = [false, false];
+    room.p2pDirectActive = false;
   }
 
   private createRoomCode() {

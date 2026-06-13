@@ -31,6 +31,7 @@ export type ClientReliableMessage =
   | { type: "joinRoom"; roomCode: string }
   | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
   | { type: "p2pSignal"; signal: P2PSignal }
+  | { type: "p2pDirectReady"; ready: boolean }
   | { type: "ping"; id: number; clientTime: number };
 
 export type ClientUnreliableMessage = {
@@ -81,6 +82,7 @@ export type ServerReliableMessage =
       model: GameModel;
     }
   | { type: "roomReady"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | { type: "p2pDirectStarted"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number }
   | { type: "events"; roomCode: string; tick: number; serverTime: number; events: SimulationEvent[]; model: GameModel }
   | { type: "p2pSignal"; roomCode: string; fromPlayerIndex: PlayerIndex; signal: P2PSignal }
   | { type: "playerDisconnected"; playerIndex: PlayerIndex; players: RoomPlayer[]; reconnectGraceMs: number }

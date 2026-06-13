@@ -30,6 +30,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Room-scoped WebRTC signaling relay for future P2P casual rooms.
 - [x] Browser PeerConnection adapter for reliable and unreliable DataChannels.
 - [x] Query-gated host-authoritative WebRTC direct room prototype with player 0 as host.
+- [x] Signaling-only server mode after both P2P peers confirm direct readiness.
 
 ## Known Issues From Manual Testing
 
@@ -72,7 +73,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   `?p2p=1` now negotiates DataChannels through the existing room signaling path. Player 0 becomes the direct host authority, player 1 sends input samples over the unreliable/sequenced DataChannel, and the host sends reliable authoritative events plus unreliable paddle samples/snapshots using the existing reconciliation message shapes.
 - [x] Add a `?p2p=1` or explicit UI option for direct casual rooms.
   The direct path is intentionally query-gated while server-routed rooms remain the default.
-- [ ] Use the server only for room setup/signaling in P2P rooms after both peers connect.
+- [x] Use the server only for room setup/signaling in P2P rooms after both peers connect.
+  P2P clients now send `p2pDirectReady` after their DataChannels are ready. The room server waits for both connected human slots, sends `p2pDirectStarted`, stops the authoritative tick loop, ignores later WebSocket gameplay input for that room, and continues to handle room lifecycle, ping, and P2P signaling. `npm run verify:multiplayer` guards that one peer alone cannot stop server authority and that signaling still relays after direct mode starts.
 - [ ] Add STUN configuration for direct same-city NAT traversal.
 - [ ] If direct setup fails, show a clear direct-connection-failed state and let the user retry or manually choose the existing server-routed mode.
 - [ ] Defer TURN until we measure direct connection failure rates.
@@ -168,7 +170,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Keep protocol channel-aware with `reliable` and `unreliableSequenced` envelopes.
 - [x] Keep WebSocket server-authoritative rooms working as the existing baseline.
 - [ ] Make WebRTC P2P direct rooms the next transport implementation path for casual/private same-city play.
-  First prototype landed behind `?p2p=1`; remaining work is failure UX, direct-path metrics, STUN configuration, and browser-level coverage.
+  First prototype landed behind `?p2p=1`; confirmed direct rooms now pause server authority and keep the server as signaling/lifecycle infrastructure. Remaining work is failure UX, direct-path metrics, STUN configuration, and browser-level coverage.
 - [ ] Add a thin transport adapter interface around the current browser WebSocket implementation if it starts leaking into game code.
 - [ ] Prototype WebRTC DataChannels before WebTransport because same-city direct routing is now a product goal.
 - [ ] Use reliable ordered DataChannels for authoritative events and unreliable/sequenced DataChannels for paddle/input samples.
