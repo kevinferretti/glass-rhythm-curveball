@@ -93,7 +93,8 @@ const emptyLocalInput: PlayerInput = {
   targetY: 0,
   pointerActive: false,
   actionPressed: false,
-  maxSpeed: multiplayer.maxPaddleSpeed,
+  maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
+  maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
 };
 
 function cloneInput(input: PlayerInput): PlayerInput {
@@ -117,8 +118,8 @@ function fallbackInput(input: PlayerInput): PlayerInput {
 function withOnlinePaddleLimit(input: PlayerInput): PlayerInput {
   return {
     ...cloneInput(input),
-    maxSpeed: multiplayer.maxPaddleSpeed,
-    maxAcceleration: multiplayer.maxPaddleAcceleration,
+    maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
+    maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
   };
 }
 

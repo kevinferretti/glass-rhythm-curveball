@@ -30,7 +30,7 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 - [x] Add physicality to the player paddle.
   Problem: instant pointer teleporting prevents offensive pressure from ever outrunning defense.
   Acceptance: the paddle has a maximum speed and slight inertia, and this behavior is used by both local practice and online prediction where appropriate.
-  Acceptance note: `paddles.maxSpeed` and `paddles.maxAcceleration` now drive default local movement; online prediction/server authority apply the same movement path with a gameplay-scale `multiplayer.maxPaddleSpeed`.
+  Acceptance note: `paddles.maxSpeed` and `paddles.maxAcceleration` now drive default local movement; online prediction/server authority apply the same movement path with the gameplay-scale `multiplayer.onlinePracticePaddle` profile.
 
 - [x] Replace rally-hit instantaneous tick velocity with a smoothed swipe signal.
   Problem: rally hits pass instantaneous paddle velocity into launch, but pointer events arrive around 60 Hz while the simulation runs at 120 Hz, so spin alternates between about 2x real swipe speed and zero.

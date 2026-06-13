@@ -53,7 +53,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Opponent interpolation now uses explicit bounds: about two 30 Hz samples for low-latency paths, a nominal VPS profile under 100 ms, and a 150 ms cap for noisy paths. `npm run verify:multiplayer` guards the delay profile.
 - [x] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
   Ball correction now uses an adaptive 75-160 ms visual blend based on correction size, and corrections above `2.25` arena units hard-snap instead of hiding miss-sized divergence. `npm run verify:multiplayer` guards the policy against returning to the previous large threshold.
-- [ ] Decide whether online practice and ranked should use identical paddle physicality.
+- [x] Decide whether online practice and ranked should use identical paddle physicality.
+  Online practice and future ranked human paddles intentionally share the same frozen profile: `28` max speed and `520` max acceleration. `npm run verify:multiplayer` fails if those profiles split before measured play justifies a separate ranked tuning pass.
 - [ ] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
 
 ### 2. WebRTC P2P Direct Room Prototype

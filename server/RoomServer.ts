@@ -502,8 +502,8 @@ export class CurveballRoomServer {
         targetY: input.targetY,
         pointerActive: input.pointerActive,
         actionPressed: input.actionQueued,
-        maxSpeed: multiplayer.maxPaddleSpeed,
-        maxAcceleration: multiplayer.maxPaddleAcceleration,
+        maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
+        maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
       };
       input.actionQueued = false;
       return tickInput;

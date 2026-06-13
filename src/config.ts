@@ -1,3 +1,8 @@
+const competitiveOnlinePaddle = Object.freeze({
+  maxSpeed: 28,
+  maxAcceleration: 520,
+});
+
 export const arena = {
   width: 10,
   height: 10,
@@ -45,8 +50,8 @@ export const physics = {
 };
 
 export const multiplayer = {
-  maxPaddleSpeed: 28,
-  maxPaddleAcceleration: 520,
+  onlinePracticePaddle: competitiveOnlinePaddle,
+  rankedPaddle: competitiveOnlinePaddle,
   opponentInterpolation: {
     minDelayMs: 72,
     maxDelayMs: 150,

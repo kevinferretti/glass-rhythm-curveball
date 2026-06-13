@@ -134,10 +134,13 @@ function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
 
 function assertOnlinePaddleFeelProfile() {
   const practice = measurePaddleStepResponse(paddles.maxSpeed, paddles.maxAcceleration);
-  const online = measurePaddleStepResponse(multiplayer.maxPaddleSpeed, multiplayer.maxPaddleAcceleration);
+  const online = measurePaddleStepResponse(multiplayer.onlinePracticePaddle.maxSpeed, multiplayer.onlinePracticePaddle.maxAcceleration);
   const maxTeleportLeadTicks = Math.round(networkTickRate * 0.085);
   const minimumOnlineSettleTick = practice.settleTick - maxTeleportLeadTicks;
 
+  if (multiplayer.onlinePracticePaddle !== multiplayer.rankedPaddle) {
+    throw new Error("Online practice and ranked human paddle profiles must stay identical until measured play justifies a split.");
+  }
   if (!online.firstMovementTick) {
     throw new Error(`Online paddle did not start moving during the feel profile: ${JSON.stringify({ practice, online })}`);
   }
@@ -156,7 +159,7 @@ function assertOnlinePaddleFeelProfile() {
       })}`,
     );
   }
-  if (online.maxObservedSpeed > multiplayer.maxPaddleSpeed + 0.001) {
+  if (online.maxObservedSpeed > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
     throw new Error(`Online paddle exceeded its configured speed cap: ${JSON.stringify({ online, multiplayer })}`);
   }
 }
@@ -315,7 +318,7 @@ try {
   if (remainingTargetDistance >= initialTargetDistance - 0.05) {
     throw new Error(`Authoritative player paddle did not move toward its target: ${JSON.stringify(snapshot.model.player.pos)}`);
   }
-  if (lengthVec2(snapshot.model.player.vel) > multiplayer.maxPaddleSpeed + 0.001) {
+  if (lengthVec2(snapshot.model.player.vel) > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
     throw new Error(`Server did not cap authoritative paddle speed after normal input: ${JSON.stringify(snapshot.model.player.vel)}`);
   }
 
@@ -339,7 +342,7 @@ try {
   if (Math.abs(validationSnapshot.model.player.target.x - limit) > 0.001 || Math.abs(validationSnapshot.model.player.target.y + limit) > 0.001) {
     throw new Error(`Server did not clamp impossible paddle target: ${JSON.stringify(validationSnapshot.model.player.target)}`);
   }
-  if (lengthVec2(validationSnapshot.model.player.vel) > multiplayer.maxPaddleSpeed + 0.001) {
+  if (lengthVec2(validationSnapshot.model.player.vel) > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
     throw new Error(`Server did not cap authoritative paddle speed: ${JSON.stringify(validationSnapshot.model.player.vel)}`);
   }
 
