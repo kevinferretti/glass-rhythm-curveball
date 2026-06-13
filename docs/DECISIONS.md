@@ -48,6 +48,10 @@ Durable decision log for project design choices.
   Reconciliation now decays visual ball offsets with an adaptive 75-160 ms blend: small corrections clear quickly, larger but still playable corrections get a slightly longer fade, and corrections above `2.25` arena units hard-snap. That threshold is near paddle scale, so the client does not hide real hit/miss disagreement behind rubber-band presentation.
 * Use smoothed recent swipe as the launch source for serves and rally hits.
   Pointer events do not arrive at the 120 Hz simulation rate, so single-tick paddle velocity is not a reliable input for spin. `PaddleState.recentSwipe` now attacks toward meaningful paddle motion and decays when motion stops; both serve and rally launch paths read that same signal so flicks remain readable without making rally spin depend on event timing.
+* Queue touch serves on release, while keeping mouse and pen serves immediate.
+  A touch `pointerdown` happens before any flick motion exists, so queuing the serve there prevents touch players from generating the same `recentSwipe` spin path as mouse players. The pointer controller now tracks the active touch pointer, updates aim during movement, and queues the serve on `pointerup`; taps still serve because their release queues the same action.
+* Keep local bot auto-serve in the browser control loop instead of changing room transport behavior.
+  The server-authoritative bot path already queues bot serve input on its own tick. Local practice now mirrors the readable automatic serve expectation with a configurable delay, without changing WebSocket or P2P room authority semantics.
 * Add a deterministic balance harness before deeper competitive tuning.
   `npm run verify:balance` runs bot-vs-bot matches and a 30 second perfect-tracking probe, then fails if rally lengths drift back toward infinite defense. The default run is intentionally shorter for local iteration, while `BALANCE_MATCHES=1000` supports deeper audit runs.
 * Use a fixed non-default Vite port for remote development.

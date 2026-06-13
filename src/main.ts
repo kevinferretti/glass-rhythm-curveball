@@ -1,6 +1,6 @@
 import "./style.css";
 
-import { arena, multiplayer } from "./config";
+import { arena, gameplay, multiplayer } from "./config";
 import { RhythmAudio } from "./audio/RhythmAudio";
 import { installCurveballDebug } from "./debug/installCurveballDebug";
 import { getGameDom } from "./dom";
@@ -106,6 +106,7 @@ let accumulator = 0;
 let previous = performance.now();
 let tick = 0;
 const fixedDt = 1 / 120;
+const autoBotServeDelayTicks = Math.max(1, Math.round(gameplay.autoBotServeDelaySeconds / fixedDt));
 const maxCatchUpFrameDt = 1.5;
 const maxFixedStepsPerFrame = 180;
 const maxCarryOverSteps = 2;
@@ -118,6 +119,7 @@ const timingDebug = {
   ballTravel: 0,
 };
 const lastTravelBall = { x: simulation.ball.pos.x, y: simulation.ball.pos.y, z: simulation.ball.pos.z };
+let localBotServeDueTick: number | undefined;
 
 function recordBallTravel(reset: boolean, events: readonly SimulationEvent[]) {
   if (reset || events.some((event) => event.type === "ballReset")) {
@@ -162,8 +164,11 @@ function frame(now: number) {
     while (accumulator >= fixedDt && fixedSteps < maxFixedStepsPerFrame) {
       const playerInput = pointer.consumeInput();
       const botInput = simulation.createBotInput(tick);
-      if (simulation.state.serving && simulation.state.server === -1 && playerInput.actionPressed) {
-        botInput.actionPressed = true;
+      if (!simulation.state.winner && simulation.state.serving && simulation.getServingPlayerIndex() === 1) {
+        localBotServeDueTick ??= tick + autoBotServeDelayTicks;
+        botInput.actionPressed = tick >= localBotServeDueTick;
+      } else {
+        localBotServeDueTick = undefined;
       }
       const events = simulation.updateFixed(fixedDt, [playerInput, botInput], tick);
       dispatchSimulationEvents(events);

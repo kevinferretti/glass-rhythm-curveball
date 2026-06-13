@@ -19,6 +19,7 @@ declare global {
     __curveballDebug?: {
       snapshot: () => {
         ball: [number, number, number];
+        ballSpin: [number, number];
         player: [number, number];
         playerTarget: [number, number];
         bot: [number, number];
@@ -64,6 +65,7 @@ export function installCurveballDebug(
       const localPaddle = onlineClient?.localPlayer === 1 ? simulation.bot : simulation.player;
       return {
         ball: [simulation.ball.pos.x, simulation.ball.pos.y, simulation.ball.pos.z],
+        ballSpin: [simulation.ball.spin.x, simulation.ball.spin.y],
         player: [simulation.player.pos.x, simulation.player.pos.y],
         playerTarget: [simulation.player.target.x, simulation.player.target.y],
         bot: [simulation.bot.pos.x, simulation.bot.pos.y],

@@ -35,8 +35,12 @@ Durable project knowledge for future contributors and agents.
   * `paddles.maxSpeed` and `paddles.maxAcceleration` define the default physical paddle response for local play.
   * `PlayerInput.maxSpeed` and `PlayerInput.maxAcceleration` can cap or tune specific controllers, including online authority and deterministic bots.
   * `PaddleState.recentSwipe` is the shared smoothed velocity signal for both serves and rally hits, so rally spin does not depend on one 120 Hz tick lining up with a pointer event.
+  * Touch control queues serve actions on touch release instead of touch press, allowing touch flicks to build `recentSwipe` before the serve. Mouse and pen clicks still queue the action on press.
+* Default gameplay pace is owned by `physics.baseSpeed` in `src/config.ts`, and `createBallState()` copies it into the serializable ball model.
+* Local practice automatically lets the bot serve after `gameplay.autoBotServeDelaySeconds` when the bot is the serving side. This is a local practice presentation/control behavior; authoritative online bot rooms already queue server-side bot serve input inside the room tick loop.
 * The bot remains deterministic and tick-based through `GameSimulation.createBotInput(tick, player)`, which keeps practice mode available while matching the future server-authoritative input shape. The optional player argument lets headless probes run mirrored bot-vs-bot matches.
 * `npm run verify:simulation` compiles only the shared game modules into a temporary Node/CommonJS output under `artifacts/sim-check` and runs a deterministic replay comparison across two simulations.
+* `npm run verify:physics` runs focused helper and shared-behavior assertions for wall bounds, corner response, serve/rally launch spin, and deterministic bot prediction without adding a separate test framework.
 * `npm run verify:balance` runs a headless competitive-core check: bot-vs-bot rally distribution plus a 30 second perfect-tracking probe. The default is 120 matches for local speed; set `BALANCE_MATCHES=1000` for the deeper audit run.
 * Online multiplayer is opt-in with `?online=1`, `?room=CODE`, or `?bot=1`.
   * `npm run server` starts a Node/WebSocket server on `/multiplayer` and defaults to port 8787.

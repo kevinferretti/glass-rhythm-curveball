@@ -8,6 +8,7 @@
     "server": "tsx server/index.ts",
     "build": "tsc && tsc -p tsconfig.server.json && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5187 --strictPort",
+    "verify:physics": "tsx scripts/verify-physics.ts",
     "verify:simulation": "node scripts/verify-simulation.mjs",
     "verify:balance": "tsx scripts/verify-balance.ts",
     "verify:p2p": "tsx scripts/verify-p2p-adapter.ts",

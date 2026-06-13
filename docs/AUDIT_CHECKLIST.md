@@ -47,13 +47,15 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: fixed-step simulation catches up within a bounded step budget, reports overload if needed, and remains fair across low-frame-rate devices.
   Acceptance note: the main loop now accumulates real elapsed time up to a 1.5s cap, processes up to 180 fixed steps per rendered frame, retains only a small residual on overload, and exposes overload/drop counters plus cumulative ball travel through the debug snapshot.
 
-- [ ] Make the bot serve automatically after it wins a point.
+- [x] Make the bot serve automatically after it wins a point.
   Problem: the only current path to `serve()` is a player click, so bot-won points wait for the player to click.
   Acceptance: after a bot point, the bot serves after a short readable delay without player input.
+  Acceptance note: local practice now starts a bot serve automatically after the configured `gameplay.autoBotServeDelaySeconds` delay whenever the bot is the serving side; server-side bot rooms already queue bot serve actions through the authoritative input path.
 
-- [ ] Make flick-serve possible on touch.
+- [x] Make flick-serve possible on touch.
   Problem: touch serve fires on `pointerdown`, before a flick gesture can exist.
   Acceptance: touch can aim, flick, and release or tap with spin behavior that matches the intended control scheme.
+  Acceptance note: `PointerController` now tracks the active touch pointer and queues touch serve actions on `pointerup`, while mouse/pen clicks still serve on press. Touch movement before release feeds the same smoothed paddle velocity path used by mouse flicks.
 
 - [x] Set canvas touch gesture behavior explicitly.
   Problem: `touch-action` is not set on the canvas, so mobile browsers may consume drag gestures.
@@ -72,9 +74,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: glass surfaces visibly refract/reflect the scene direction without sacrificing readability.
   Acceptance note: the same generated environment texture is assigned to `scene.environment`, and glass walls, paddles, and ball materials now use explicit environment intensity.
 
-- [ ] Move the gameplay `baseSpeed` constant out of the renderer.
+- [x] Move the gameplay `baseSpeed` constant out of the renderer.
   Problem: gameplay speed belongs in shared config or simulation ownership, not `GameScene`.
   Acceptance: speed configuration is owned by gameplay config and consumed by render code only as presentation data.
+  Acceptance note: default ball pace now lives in `physics.baseSpeed` and `createBallState()` consumes that shared gameplay config.
 
 - [ ] Stop using mutable camera runtime state as config.
   Problem: `cameraRig.z` doubles as mutable runtime state and configuration.
@@ -93,9 +96,10 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
   Acceptance: visual impact position matches collision position.
   Acceptance note: wall-bounce simulation events now include clamped `x/y/z` impact coordinates; render pulses are oriented on the struck wall plane at that position.
 
-- [ ] Add focused tests for pure physics helpers.
+- [x] Add focused tests for pure physics helpers.
   Problem: physics helpers are pure enough to test, but there are no unit tests.
   Acceptance: critical collision, launch, spin, and prediction behavior has deterministic test coverage.
+  Acceptance note: `npm run verify:physics` covers `smoothRamp`, corner detection, wall clamping/bounce pulse coordinates, serve and rally launch spin from `recentSwipe`, and deterministic bounded bot prediction.
 
 - [ ] Add win-by-2 match rules if ranked scoring needs it.
   Problem: competitive match structure currently lacks win-by-2.

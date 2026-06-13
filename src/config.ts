@@ -24,6 +24,7 @@ export const paddles = {
 };
 
 export const physics = {
+  baseSpeed: 10.4,
   aimStrength: 3.15,
   swipeLaunchInfluence: 0.42,
   minSwipeForSpin: 2.4,
@@ -47,6 +48,10 @@ export const physics = {
   cornerEscapeStart: 0.76,
   cornerEscapeImpulse: 1.25,
   cornerSpinDamping: 0.58,
+};
+
+export const gameplay = {
+  autoBotServeDelaySeconds: 0.72,
 };
 
 export const multiplayer = {

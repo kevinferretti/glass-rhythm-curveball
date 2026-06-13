@@ -1,4 +1,4 @@
-import { arena, paddles } from "../config";
+import { arena, paddles, physics } from "../config";
 import { cloneVec2, cloneVec3, copyVec2, copyVec3, vec2, vec3, type Vec2, type Vec3 } from "./vector";
 
 export type ServerDirection = 1 | -1;
@@ -87,7 +87,7 @@ export function createBallState(): BallState {
     vel: vec3(),
     spin: vec2(),
     spinAge: 0,
-    baseSpeed: 10.4,
+    baseSpeed: physics.baseSpeed,
   };
 }
 

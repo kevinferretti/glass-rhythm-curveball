@@ -12,6 +12,7 @@ export class PointerController {
   private readonly target: Vec2 = vec2();
   private activeState = false;
   private actionQueued = false;
+  private activeTouchPointerId?: number;
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
@@ -48,14 +49,19 @@ export class PointerController {
   start() {
     this.targetWindow.addEventListener("pointermove", this.handlePointerMove);
     this.targetWindow.addEventListener("pointerdown", this.handlePointerDown);
+    this.targetWindow.addEventListener("pointerup", this.handlePointerUp);
+    this.targetWindow.addEventListener("pointercancel", this.handlePointerCancel);
   }
 
   dispose() {
     this.targetWindow.removeEventListener("pointermove", this.handlePointerMove);
     this.targetWindow.removeEventListener("pointerdown", this.handlePointerDown);
+    this.targetWindow.removeEventListener("pointerup", this.handlePointerUp);
+    this.targetWindow.removeEventListener("pointercancel", this.handlePointerCancel);
   }
 
   private readonly handlePointerMove = (event: PointerEvent) => {
+    if (this.activeTouchPointerId !== undefined && event.pointerId !== this.activeTouchPointerId) return;
     this.activeState = true;
     this.pointerToGoalWall(event.clientX, event.clientY);
   };
@@ -63,7 +69,28 @@ export class PointerController {
   private readonly handlePointerDown = (event: PointerEvent) => {
     this.activeState = true;
     this.pointerToGoalWall(event.clientX, event.clientY);
+    if (event.pointerType === "touch") {
+      this.activeTouchPointerId = event.pointerId;
+      return;
+    }
+
     this.actionQueued = true;
+  };
+
+  private readonly handlePointerUp = (event: PointerEvent) => {
+    if (event.pointerType !== "touch") return;
+    if (this.activeTouchPointerId !== undefined && event.pointerId !== this.activeTouchPointerId) return;
+    this.activeState = true;
+    this.pointerToGoalWall(event.clientX, event.clientY);
+    this.actionQueued = true;
+    this.activeTouchPointerId = undefined;
+  };
+
+  private readonly handlePointerCancel = (event: PointerEvent) => {
+    if (event.pointerType !== "touch") return;
+    if (this.activeTouchPointerId !== undefined && event.pointerId !== this.activeTouchPointerId) return;
+    this.activeTouchPointerId = undefined;
+    this.activeState = false;
   };
 
   private pointerToGoalWall(clientX: number, clientY: number) {
