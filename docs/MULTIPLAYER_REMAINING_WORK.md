@@ -144,7 +144,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Intentional `leaveRoom` during an active two-human server-routed match broadcasts a `matchEnd` event with `reason: "forfeit"`, records the result, then reports the leaving slot.
 - [x] Add rematch flow that preserves both connected slots.
   `requestRematch`, `rematchRequested`, and `rematchStarted` keep room slots intact and reset the shared simulation only after the required participants request a rematch.
-- [ ] For initial P2P rooms, require renegotiation through signaling after a disconnect.
+- [x] For initial P2P rooms, require renegotiation through signaling after a disconnect.
+  Direct P2P clients close their peer connection on disconnect, send readiness false, resume through the WebSocket room, and renegotiate fresh DataChannels through signaling; browser coverage verifies the route returns to direct after reload.
 - [x] Add room cleanup policy for abandoned waiting rooms.
   Waiting rooms close after `WAITING_ROOM_TIMEOUT_MS`.
 - [x] Add room cleanup policy for finished matches.
@@ -280,7 +281,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### Milestone E: Ranked-Ready Direction
 
-- [ ] Match lifecycle rules are explicit.
+- [x] Match lifecycle rules are explicit.
 - [x] Abuse/fairness counters exist.
 - [x] Persistent match IDs/results exist.
 - [ ] Ranked reconnect/forfeit rules exist.

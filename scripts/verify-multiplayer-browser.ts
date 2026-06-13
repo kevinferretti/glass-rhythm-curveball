@@ -594,6 +594,12 @@ async function verifyP2PDirectOpenClose(baseUrl: string, wsUrl: string) {
   await guest.close();
   const afterClose = await waitForOnline(host, (state) => state.online?.status === "OPPONENT RECONNECTING" || state.online?.p2pStatus === "PEER DISCONNECTED", "P2P close propagation", 6_000);
   assert(afterClose.online?.transportRoute !== "p2p-host", `Host stayed in direct route after guest close: ${JSON.stringify(afterClose.online)}`);
+
+  const resumedGuest = await newDebugPage(guestContext, appUrl(baseUrl, wsUrl, { room: roomCode, p2p: "1" }));
+  const hostRenegotiated = await waitForOnline(host, (state) => state.online?.transportRoute === "p2p-host", "P2P host renegotiated", 12_000);
+  const guestRenegotiated = await waitForOnline(resumedGuest, (state) => state.online?.transportRoute === "p2p-guest", "P2P guest renegotiated", 12_000);
+  assert(hostRenegotiated.online?.p2pStatus.includes("DIRECT"), `Host did not renegotiate direct status: ${JSON.stringify(hostRenegotiated.online)}`);
+  assert(guestRenegotiated.online?.p2pStatus.includes("DIRECT"), `Guest did not renegotiate direct status: ${JSON.stringify(guestRenegotiated.online)}`);
   await hostContext.close();
   await guestContext.close();
 }
