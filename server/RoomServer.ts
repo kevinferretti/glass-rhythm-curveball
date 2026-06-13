@@ -57,6 +57,7 @@ type Room = {
   inputs: [QueuedPlayerInput, QueuedPlayerInput];
   p2pDirectReady: [boolean, boolean];
   p2pDirectActive: boolean;
+  rematchRequested: [boolean, boolean];
   interval?: NodeJS.Timeout;
 };
 
@@ -144,6 +145,10 @@ function clearSlotCleanup(slot: PlayerSlot) {
 
 function slotIsClaimed(slot: PlayerSlot) {
   return Boolean(slot.connection || slot.reconnectToken || slot.bot);
+}
+
+function roomHasClaimedHuman(room: Room) {
+  return room.players.some((slot) => !slot.bot && Boolean(slot.connection || slot.reconnectToken));
 }
 
 export class CurveballRoomServer {
@@ -235,8 +240,8 @@ export class CurveballRoomServer {
     ws.on("message", (raw) => {
       this.handleRawMessage(client, raw.toString());
     });
-    ws.on("close", () => {
-      this.removeClient(client);
+    ws.on("close", (_code, reason) => {
+      this.removeClient(client, reason.toString() === "leave");
     });
     ws.on("error", () => {
       this.removeClient(client);
@@ -277,6 +282,10 @@ export class CurveballRoomServer {
       this.joinRoom(client, message.roomCode);
     } else if (message.type === "resumeRoom") {
       this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
+    } else if (message.type === "leaveRoom") {
+      this.leaveRoom(client);
+    } else if (message.type === "requestRematch") {
+      this.requestRematch(client);
     } else if (message.type === "p2pSignal") {
       this.relayP2PSignal(client, message.signal);
     } else if (message.type === "p2pDirectReady") {
@@ -372,6 +381,7 @@ export class CurveballRoomServer {
       inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
       p2pDirectReady: [false, false],
       p2pDirectActive: false,
+      rematchRequested: [false, false],
     };
     this.rooms.set(room.code, room);
 
@@ -414,6 +424,7 @@ export class CurveballRoomServer {
       inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
       p2pDirectReady: [false, false],
       p2pDirectActive: false,
+      rematchRequested: [false, false],
     };
     this.rooms.set(room.code, room);
 
@@ -555,6 +566,52 @@ export class CurveballRoomServer {
     }
   }
 
+  private leaveRoom(client: ClientConnection) {
+    this.removeClient(client, true);
+  }
+
+  private requestRematch(client: ClientConnection) {
+    if (!client.room || client.playerIndex === undefined) {
+      this.sendError(client, "not_in_room", "Client must be in a room before requesting a rematch.");
+      return;
+    }
+
+    const room = client.room;
+    if (!room.simulation.state.winner) {
+      this.sendError(client, "match_not_finished", "Rematch is only available after a match ends.");
+      return;
+    }
+
+    room.rematchRequested[client.playerIndex] = true;
+    if (room.players[0].bot) room.rematchRequested[0] = true;
+    if (room.players[1].bot) room.rematchRequested[1] = true;
+
+    this.broadcast(room, "reliable", {
+      type: "rematchRequested",
+      roomCode: room.code,
+      playerIndex: client.playerIndex,
+      players: roomPlayers(room),
+    });
+
+    if (!room.rematchRequested[0] || !room.rematchRequested[1]) return;
+
+    room.rematchRequested = [false, false];
+    room.inputs = [createQueuedPlayerInput(), createQueuedPlayerInput()];
+    const events = room.simulation.restartMatch();
+    this.broadcast(room, "reliable", {
+      type: "rematchStarted",
+      roomCode: room.code,
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      events,
+      model: serializeModel(room.simulation.model),
+    });
+    if (this.roomIsReady(room)) {
+      this.startRoom(room);
+    }
+  }
+
   private updateInput(client: ClientConnection, input: PlayerInput) {
     if (!client.room || client.playerIndex === undefined) return;
     if (client.room.p2pDirectActive) return;
@@ -634,7 +691,7 @@ export class CurveballRoomServer {
     }
   }
 
-  private removeClient(client: ClientConnection) {
+  private removeClient(client: ClientConnection, intentionalLeave = false) {
     const room = client.room;
     const playerIndex = client.playerIndex;
     if (!room || playerIndex === undefined || room.players[playerIndex].connection !== client) return;
@@ -646,11 +703,24 @@ export class CurveballRoomServer {
     client.playerIndex = undefined;
     this.stopRoom(room);
     this.clearP2PDirect(room);
+    room.rematchRequested[playerIndex] = false;
 
     if (this.closing) return;
 
-    if (!slotIsClaimed(room.players[0]) && !slotIsClaimed(room.players[1])) {
-      this.rooms.delete(room.code);
+    if (intentionalLeave) {
+      clearSlotCleanup(slot);
+      slot.reconnectToken = undefined;
+      slot.disconnectedAt = undefined;
+      slot.cleanupTimer = undefined;
+      if (!roomHasClaimedHuman(room)) {
+        this.rooms.delete(room.code);
+        return;
+      }
+      this.broadcast(room, "reliable", {
+        type: "playerLeft",
+        playerIndex,
+        players: roomPlayers(room),
+      });
       return;
     }
 
@@ -668,7 +738,7 @@ export class CurveballRoomServer {
       slot.disconnectedAt = undefined;
       slot.cleanupTimer = undefined;
 
-      if (!slotIsClaimed(room.players[0]) && !slotIsClaimed(room.players[1])) {
+      if (!roomHasClaimedHuman(room)) {
         this.rooms.delete(room.code);
         return;
       }

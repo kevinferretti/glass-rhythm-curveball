@@ -16,6 +16,17 @@ type HudUpdateOptions = {
     durationSeconds: number;
     copied: boolean;
   };
+  onlineMenu?: {
+    isOnline: boolean;
+    modeLabel: string;
+    status: string;
+    roomCode: string;
+    canCopyInvite: boolean;
+    inviteCopied: boolean;
+    canLeave: boolean;
+    canRematch: boolean;
+    rematchPending: boolean;
+  };
   connectionRoute?: {
     label: string;
     detail: string;
@@ -49,8 +60,9 @@ export class HudPresenter {
     this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
     this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);
+    this.updateOnlineMenu(options.onlineMenu);
     this.updateConnectionRoute(options.connectionRoute);
-    this.updateMatchSummary(state, localPlayer, options.matchSummary);
+    this.updateMatchSummary(state, localPlayer, options.matchSummary, options.onlineMenu);
     this.updateScorePulse(localScore, remoteScore);
 
     if (options.serveHintOverride) {
@@ -81,7 +93,35 @@ export class HudPresenter {
     this.elements.routeDetail.textContent = route.detail || "CONNECTED";
   }
 
-  private updateMatchSummary(state: GameState, localPlayer: PlayerIndex, summary: HudUpdateOptions["matchSummary"]) {
+  private updateOnlineMenu(menu: HudUpdateOptions["onlineMenu"]) {
+    const resolved = menu ?? {
+      isOnline: false,
+      modeLabel: "LOCAL PRACTICE",
+      status: "PRACTICE BOT",
+      roomCode: "",
+      canCopyInvite: false,
+      inviteCopied: false,
+      canLeave: false,
+      canRematch: false,
+      rematchPending: false,
+    };
+
+    this.elements.onlinePanel.classList.toggle("is-online", resolved.isOnline);
+    this.elements.onlineModeLabel.textContent = resolved.modeLabel;
+    this.elements.onlineRoomCode.textContent = resolved.roomCode || resolved.status;
+    this.elements.onlineSetupControls.classList.toggle("is-hidden", resolved.isOnline);
+    this.elements.onlineRoomControls.classList.toggle("is-hidden", !resolved.isOnline);
+    this.elements.copyInviteButton.hidden = !resolved.canCopyInvite;
+    this.elements.copyInviteButton.textContent = resolved.inviteCopied ? "INVITE COPIED" : "COPY INVITE";
+    this.elements.leaveRoomButton.hidden = !resolved.canLeave;
+  }
+
+  private updateMatchSummary(
+    state: GameState,
+    localPlayer: PlayerIndex,
+    summary: HudUpdateOptions["matchSummary"],
+    onlineMenu: HudUpdateOptions["onlineMenu"],
+  ) {
     const visible = Boolean(state.winner && summary);
     this.elements.matchPanel.classList.toggle("is-hidden", !visible);
 
@@ -90,6 +130,8 @@ export class HudPresenter {
       this.elements.matchPanelTitle.textContent = "";
       this.elements.matchPanelStats.textContent = "";
       this.elements.copyResultButton.textContent = "COPY RESULT";
+      this.elements.rematchButton.hidden = true;
+      this.elements.rematchButton.textContent = "REMATCH";
       return;
     }
 
@@ -99,6 +141,8 @@ export class HudPresenter {
     this.elements.matchPanelTitle.textContent = `${localScore}-${remoteScore}`;
     this.elements.matchPanelStats.textContent = `${summary.totalHits} HITS · LONGEST ${summary.longestRally} · ${formatDuration(summary.durationSeconds)}`;
     this.elements.copyResultButton.textContent = summary.copied ? "COPIED" : "COPY RESULT";
+    this.elements.rematchButton.hidden = Boolean(onlineMenu && !onlineMenu.canRematch);
+    this.elements.rematchButton.textContent = onlineMenu?.rematchPending ? "WAITING" : "REMATCH";
   }
 
   private updateScorePulse(localScore: number, remoteScore: number) {

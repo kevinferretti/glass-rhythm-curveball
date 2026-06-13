@@ -1,5 +1,5 @@
 import { GameSimulation } from "../game/GameSimulation";
-import type { PlayerInput, SimulationEvent } from "../game/state";
+import type { PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 import {
   consumeQueuedPlayerInput,
   createQueuedPlayerInput,
@@ -33,6 +33,7 @@ const snapshotIntervalTicks = Math.max(1, Math.round(networkTickRate / snapshotR
 export class HostAuthoritativeP2PRoom {
   private tick: number;
   private remoteInput: QueuedPlayerInput = createQueuedPlayerInput();
+  private rematchRequested: [boolean, boolean] = [false, false];
   private readonly now: () => number;
 
   constructor(private readonly options: HostAuthoritativeP2PRoomOptions) {
@@ -55,9 +56,42 @@ export class HostAuthoritativeP2PRoom {
     });
   }
 
-  receiveMessage(message: ClientMessage) {
-    if (message.type !== "input") return;
-    this.remoteInput = queuePlayerInput(message.input, this.remoteInput, this.options.simulation.bot);
+  receiveMessage(message: ClientMessage): SimulationEvent[] {
+    if (message.type === "input") {
+      this.remoteInput = queuePlayerInput(message.input, this.remoteInput, this.options.simulation.bot);
+      return [];
+    }
+    if (message.type === "requestRematch") {
+      return this.requestRematch(1);
+    }
+    return [];
+  }
+
+  requestRematch(playerIndex: PlayerIndex): SimulationEvent[] {
+    if (!this.options.simulation.state.winner) return [];
+    this.rematchRequested[playerIndex] = true;
+    this.options.send("reliable", {
+      type: "rematchRequested",
+      roomCode: this.options.roomCode,
+      playerIndex,
+      players: this.options.players,
+    });
+
+    if (!this.rematchRequested[0] || !this.rematchRequested[1]) return [];
+
+    this.rematchRequested = [false, false];
+    this.remoteInput = createQueuedPlayerInput();
+    const events = this.options.simulation.restartMatch();
+    this.options.send("reliable", {
+      type: "rematchStarted",
+      roomCode: this.options.roomCode,
+      players: this.options.players,
+      tick: this.tick,
+      serverTime: this.now(),
+      events,
+      model: serializeModel(this.options.simulation.model),
+    });
+    return events;
   }
 
   updateFixed(dt: number, localInput: PlayerInput): SimulationEvent[] {

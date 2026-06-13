@@ -32,6 +32,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Query-gated host-authoritative WebRTC direct room prototype with player 0 as host.
 - [x] Signaling-only server mode after both P2P peers confirm direct readiness.
 - [x] Default STUN-backed P2P configuration, visible route UI, retryable direct-setup failure state, and P2P RTT/jitter diagnostics.
+- [x] In-game online menu for server rooms, online bot rooms, direct room setup, invite copying, explicit leave, and rematch requests.
 
 ## Known Issues From Manual Testing
 
@@ -115,24 +116,32 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### 4. Online UX
 
-- [ ] Replace query-param-only flow with an in-game online menu.
-- [ ] Add create room, join room, and play bot online actions.
-- [ ] Add create direct/P2P room action once the prototype works.
-- [ ] Add copy invite link button.
-- [ ] Add visible room code.
-- [ ] Add visible connection route: server-routed or direct P2P.
-- [ ] Add connecting, waiting for opponent, joining, reconnecting, opponent reconnecting, opponent left, and protocol mismatch states.
-- [ ] Add user-facing errors for room not found, room full, resume denied, and server unavailable.
-- [ ] Add user-facing error for P2P negotiation failure.
-- [ ] Add a rematch button after match end.
-- [ ] Add a leave room button that intentionally exits instead of relying on socket close.
-- [ ] Add a clear distinction between local practice bot and online server bot.
+- [x] Replace query-param-only flow with an in-game online menu.
+  Query params still work for direct links and tests, but the default HUD now exposes online controls without manually editing the URL.
+- [x] Add create room, join room, and play bot online actions.
+  The browser harness verifies create/join through HUD controls plus the online bot action.
+- [x] Add create direct/P2P room action once the prototype works.
+  The HUD has a direct-room action that starts `?p2p=1`; browser coverage verifies the route enters P2P setup.
+- [x] Add copy invite link button.
+- [x] Add visible room code.
+- [x] Add visible connection route: server-routed or direct P2P.
+- [x] Add connecting, waiting for opponent, joining, reconnecting, opponent reconnecting, opponent left, and protocol mismatch states.
+  Online status continues to surface through the HUD/serve hint and now also appears beside the room code in the online panel.
+- [x] Add user-facing errors for room not found, room full, resume denied, and server unavailable.
+  Server error messages and connection failures are surfaced as visible online status text instead of console-only failures.
+- [x] Add user-facing error for P2P negotiation failure.
+- [x] Add a rematch button after match end.
+  Server-routed rooms coordinate both human slots before restarting; online bot rooms start immediately after the human requests; direct P2P rooms use the host-authoritative peer channel.
+- [x] Add a leave room button that intentionally exits instead of relying on socket close.
+  The client sends an explicit `leaveRoom` protocol message before returning to local practice.
+- [x] Add a clear distinction between local practice bot and online server bot.
 
 ### 5. Match Lifecycle Rules
 
 - [ ] Decide what happens when reconnect grace expires: forfeit, room close, or return to waiting state.
 - [ ] Implement explicit forfeit behavior if a player leaves during a match.
-- [ ] Add rematch flow that preserves both connected slots.
+- [x] Add rematch flow that preserves both connected slots.
+  `requestRematch`, `rematchRequested`, and `rematchStarted` keep room slots intact and reset the shared simulation only after the required participants request a rematch.
 - [ ] For initial P2P rooms, require renegotiation through signaling after a disconnect.
 - [ ] Add room cleanup policy for abandoned waiting rooms.
 - [ ] Add room cleanup policy for finished matches.
@@ -234,9 +243,9 @@ Progress checklist for taking multiplayer from the current playable prototype to
 
 ### Milestone D: Playable Public Test
 
-- [ ] In-game online menu exists.
-- [ ] Invite link flow is usable.
-- [ ] Direct/P2P room flow is usable.
+- [x] In-game online menu exists.
+- [x] Invite link flow is usable.
+- [x] Direct/P2P room flow is usable.
 - [ ] Reconnect/opponent-left states are understandable.
 - [ ] Raw dev-server testing is replaced by WSS deployment.
 - [ ] Server has basic logs, limits, health, and process supervision.

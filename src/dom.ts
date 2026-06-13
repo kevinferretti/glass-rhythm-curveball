@@ -11,6 +11,18 @@ export type HudElements = {
   spinMeter: HTMLMeterElement;
   paceMeter: HTMLMeterElement;
   audioToggle: HTMLButtonElement;
+  onlinePanel: HTMLElement;
+  onlineModeLabel: HTMLElement;
+  onlineRoomCode: HTMLElement;
+  onlineSetupControls: HTMLElement;
+  onlineRoomControls: HTMLElement;
+  createOnlineButton: HTMLButtonElement;
+  onlineBotButton: HTMLButtonElement;
+  p2pRoomButton: HTMLButtonElement;
+  joinRoomInput: HTMLInputElement;
+  joinRoomButton: HTMLButtonElement;
+  copyInviteButton: HTMLButtonElement;
+  leaveRoomButton: HTMLButtonElement;
   connectionPanel: HTMLElement;
   routeLabel: HTMLElement;
   routeDetail: HTMLElement;
@@ -21,6 +33,7 @@ export type HudElements = {
   matchPanelTitle: HTMLElement;
   matchPanelStats: HTMLElement;
   copyResultButton: HTMLButtonElement;
+  rematchButton: HTMLButtonElement;
   serveHint: HTMLElement;
   serveHintKicker: HTMLElement;
   serveHintAction: HTMLElement;
@@ -55,6 +68,18 @@ export function getGameDom(): GameDom {
       spinMeter: requiredElement<HTMLMeterElement>("#spinMeter"),
       paceMeter: requiredElement<HTMLMeterElement>("#paceMeter"),
       audioToggle: requiredElement<HTMLButtonElement>("#audioToggle"),
+      onlinePanel: requiredElement<HTMLElement>("#onlinePanel"),
+      onlineModeLabel: requiredElement<HTMLElement>("#onlineModeLabel"),
+      onlineRoomCode: requiredElement<HTMLElement>("#onlineRoomCode"),
+      onlineSetupControls: requiredElement<HTMLElement>("#onlineSetupControls"),
+      onlineRoomControls: requiredElement<HTMLElement>("#onlineRoomControls"),
+      createOnlineButton: requiredElement<HTMLButtonElement>("#createOnlineButton"),
+      onlineBotButton: requiredElement<HTMLButtonElement>("#onlineBotButton"),
+      p2pRoomButton: requiredElement<HTMLButtonElement>("#p2pRoomButton"),
+      joinRoomInput: requiredElement<HTMLInputElement>("#joinRoomInput"),
+      joinRoomButton: requiredElement<HTMLButtonElement>("#joinRoomButton"),
+      copyInviteButton: requiredElement<HTMLButtonElement>("#copyInviteButton"),
+      leaveRoomButton: requiredElement<HTMLButtonElement>("#leaveRoomButton"),
       connectionPanel: requiredElement<HTMLElement>("#connectionPanel"),
       routeLabel: requiredElement<HTMLElement>("#routeLabel"),
       routeDetail: requiredElement<HTMLElement>("#routeDetail"),
@@ -65,6 +90,7 @@ export function getGameDom(): GameDom {
       matchPanelTitle: requiredElement<HTMLElement>("#matchPanelTitle"),
       matchPanelStats: requiredElement<HTMLElement>("#matchPanelStats"),
       copyResultButton: requiredElement<HTMLButtonElement>("#copyResultButton"),
+      rematchButton: requiredElement<HTMLButtonElement>("#rematchButton"),
       serveHint: requiredElement<HTMLElement>("#serveHint"),
       serveHintKicker: requiredElement<HTMLElement>("#serveHint span"),
       serveHintAction: requiredElement<HTMLElement>("#serveHint strong"),

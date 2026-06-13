@@ -234,6 +234,19 @@ const server = new CurveballRoomServer();
 const { port } = await server.listen({ host: "127.0.0.1", port: 0 });
 const url = `ws://127.0.0.1:${port}/multiplayer`;
 
+type IntrospectedRoom = {
+  simulation: GameSimulation;
+};
+
+function serverRoom(code: string) {
+  const rooms = (server as unknown as { rooms: Map<string, IntrospectedRoom> }).rooms;
+  const room = rooms.get(code);
+  if (!room) {
+    throw new Error(`Expected server room ${code} to exist for protocol verification.`);
+  }
+  return room;
+}
+
 const first = new TestClient(url);
 const second = new TestClient(url);
 let resumedSecond: TestClient | undefined;
@@ -439,6 +452,40 @@ try {
     "second roomReady after resume",
   );
 
+  const resumedRoom = serverRoom(created.roomCode);
+  resumedRoom.simulation.state.winner = "MATCH WON";
+  resumedRoom.simulation.state.serving = true;
+  first.send("reliable", { type: "requestRematch" });
+  const firstRematchRequest = await first.waitFor(
+    (message) => message.type === "rematchRequested" && message.roomCode === created.roomCode && message.playerIndex === 0,
+    "first rematch request",
+  );
+  if (firstRematchRequest.type !== "rematchRequested") throw new Error("Unexpected first rematch request response.");
+  resumedSecond.send("reliable", { type: "requestRematch" });
+  const rematchStarted = await first.waitFor(
+    (message) => message.type === "rematchStarted" && message.roomCode === created.roomCode,
+    "rematch started",
+  );
+  if (
+    rematchStarted.type !== "rematchStarted" ||
+    rematchStarted.model.state.winner ||
+    rematchStarted.model.state.playerScore !== 0 ||
+    rematchStarted.model.state.botScore !== 0 ||
+    !rematchStarted.events.some((event) => event.type === "ballReset")
+  ) {
+    throw new Error(`Explicit rematch did not reset the match: ${JSON.stringify(rematchStarted)}`);
+  }
+  await resumedSecond.waitFor(
+    (message) => message.type === "rematchStarted" && message.roomCode === created.roomCode,
+    "resumed player rematch started",
+  );
+
+  resumedSecond.send("reliable", { type: "leaveRoom" });
+  await first.waitFor(
+    (message) => message.type === "playerLeft" && message.playerIndex === 1,
+    "intentional leave",
+  );
+
   p2pHost = new TestClient(url);
   p2pGuest = new TestClient(url);
   await p2pHost.waitForOpen();
@@ -565,7 +612,7 @@ try {
     "bot-room paddle sample",
   );
 
-  console.log(`Multiplayer rooms created, joined, signaled, served, validated, reconnected, and bot-tested.`);
+  console.log(`Multiplayer rooms created, joined, signaled, served, validated, reconnected, rematched, left, and bot-tested.`);
 } finally {
   first.close();
   second.close();

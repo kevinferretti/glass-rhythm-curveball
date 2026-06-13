@@ -39,6 +39,7 @@ type MatchStats = {
 };
 
 const matchStats: MatchStats = createMatchStats();
+let inviteCopied = false;
 
 function createMatchStats(): MatchStats {
   return {
@@ -100,6 +101,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
       peerConnectionConfiguration: multiplayer.p2p.peerConnection,
       peerConnectionFactory: verifyMode ? window.__curveballPeerConnectionFactory : undefined,
       onRoomCode: (roomCode) => {
+        inviteCopied = false;
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set("online", "1");
         nextUrl.searchParams.set("room", roomCode);
@@ -114,6 +116,87 @@ const onlineClient = shouldUseOnlineMode(window.location)
       },
     })
   : undefined;
+
+function stopHudPointerAction(element: HTMLElement) {
+  element.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+  });
+}
+
+[
+  dom.hud.audioToggle,
+  dom.hud.createOnlineButton,
+  dom.hud.onlineBotButton,
+  dom.hud.p2pRoomButton,
+  dom.hud.joinRoomInput,
+  dom.hud.joinRoomButton,
+  dom.hud.copyInviteButton,
+  dom.hud.leaveRoomButton,
+  dom.hud.retryDirectButton,
+  dom.hud.serverRouteButton,
+  dom.hud.copyResultButton,
+  dom.hud.rematchButton,
+].forEach(stopHudPointerAction);
+
+function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean } = {}) {
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.set("online", "1");
+  nextUrl.searchParams.delete("room");
+  nextUrl.searchParams.delete("bot");
+  nextUrl.searchParams.delete("p2p");
+  if (options.roomCode) {
+    nextUrl.searchParams.set("room", options.roomCode);
+  }
+  if (options.bot) {
+    nextUrl.searchParams.set("bot", "1");
+  }
+  if (options.p2p) {
+    nextUrl.searchParams.set("p2p", "1");
+  }
+  window.location.assign(nextUrl.toString());
+}
+
+function localPracticeUrl() {
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.delete("online");
+  nextUrl.searchParams.delete("room");
+  nextUrl.searchParams.delete("bot");
+  nextUrl.searchParams.delete("p2p");
+  nextUrl.searchParams.delete("ws");
+  nextUrl.searchParams.delete("netdebug");
+  return nextUrl.toString();
+}
+
+function normalizedJoinCode() {
+  return dom.hud.joinRoomInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
+}
+
+dom.hud.createOnlineButton.addEventListener("click", () => {
+  navigateToOnline();
+});
+dom.hud.onlineBotButton.addEventListener("click", () => {
+  navigateToOnline({ bot: true });
+});
+dom.hud.p2pRoomButton.addEventListener("click", () => {
+  navigateToOnline({ p2p: true });
+});
+dom.hud.joinRoomInput.addEventListener("input", () => {
+  const code = normalizedJoinCode();
+  dom.hud.joinRoomInput.value = code;
+});
+dom.hud.joinRoomInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  const roomCode = normalizedJoinCode();
+  if (roomCode) {
+    navigateToOnline({ roomCode });
+  }
+});
+dom.hud.joinRoomButton.addEventListener("click", () => {
+  const roomCode = normalizedJoinCode();
+  if (roomCode) {
+    navigateToOnline({ roomCode });
+  }
+});
 dom.hud.retryDirectButton.addEventListener("click", () => {
   onlineClient?.retryP2PDirect();
 });
@@ -123,6 +206,19 @@ dom.hud.serverRouteButton.addEventListener("click", () => {
   nextUrl.searchParams.delete("p2p");
   window.history.replaceState(null, "", nextUrl);
 });
+dom.hud.copyInviteButton.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  void copyInviteLink();
+});
+dom.hud.leaveRoomButton.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  onlineClient?.leaveRoom();
+  window.setTimeout(() => {
+    window.location.assign(localPracticeUrl());
+  }, 80);
+});
 dom.hud.copyResultButton.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -131,6 +227,15 @@ dom.hud.copyResultButton.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
   void copyMatchResult();
+});
+dom.hud.rematchButton.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  if (onlineClient) {
+    onlineClient.requestRematch();
+    return;
+  }
+  dispatchSimulationEvents(simulation.restartMatch());
 });
 onlineClient?.connect();
 const networkDebugOverlay = shouldShowNetworkDebugOverlay(window.location) ? new NetworkDebugOverlay() : undefined;
@@ -257,6 +362,26 @@ async function copyMatchResult() {
   }
 }
 
+async function copyInviteLink() {
+  const roomCode = onlineClient?.getOnlineMenu().roomCode;
+  if (!roomCode) return;
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.set("online", "1");
+  nextUrl.searchParams.set("room", roomCode);
+  nextUrl.searchParams.delete("bot");
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(nextUrl.toString());
+    } else {
+      copyTextWithFallback(nextUrl.toString());
+    }
+    inviteCopied = true;
+  } catch {
+    copyTextWithFallback(nextUrl.toString());
+    inviteCopied = true;
+  }
+}
+
 function copyTextWithFallback(text: string) {
   const textarea = document.createElement("textarea");
   textarea.value = text;
@@ -357,6 +482,11 @@ function frame(now: number) {
         statusOverride: onlineClient.statusOverride,
         connectionRoute: onlineClient.getConnectionRoute(),
         serveHintOverride: onlineClient.serveHintOverride,
+        onlineMenu: {
+          ...onlineClient.getOnlineMenu(),
+          inviteCopied,
+          canRematch: Boolean(simulation.state.winner),
+        },
         matchPoint: isMatchPoint(),
         matchSummary: getMatchSummary(),
       }

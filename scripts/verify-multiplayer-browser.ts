@@ -45,6 +45,27 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
+function roomServerDebug(roomCode: string) {
+  const rooms = (roomServer as unknown as {
+    rooms: Map<
+      string,
+      {
+        players: Array<{ connection?: unknown; reconnectToken?: string; bot?: boolean }>;
+      }
+    >;
+  }).rooms;
+  const room = rooms.get(roomCode);
+  return {
+    exists: Boolean(room),
+    players:
+      room?.players.map((slot) => ({
+        connected: Boolean(slot.connection || slot.bot),
+        hasReconnectToken: Boolean(slot.reconnectToken),
+        bot: Boolean(slot.bot),
+      })) ?? [],
+  };
+}
+
 function appUrl(baseUrl: string, wsUrl: string, params: Record<string, string | undefined> = {}) {
   const url = new URL(baseUrl);
   url.searchParams.set("verify", "1");
@@ -54,6 +75,14 @@ function appUrl(baseUrl: string, wsUrl: string, params: Record<string, string | 
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) url.searchParams.set(key, value);
   }
+  return url.toString();
+}
+
+function offlineAppUrl(baseUrl: string, wsUrl: string) {
+  const url = new URL(baseUrl);
+  url.searchParams.set("verify", "1");
+  url.searchParams.set("netdebug", "1");
+  url.searchParams.set("ws", wsUrl);
   return url.toString();
 }
 
@@ -299,6 +328,90 @@ async function verifyReconnectResumeAfterReload(baseUrl: string, wsUrl: string) 
   } finally {
     await hostContext.close();
     await guestContext.close();
+  }
+}
+
+async function verifyOnlineMenuCreateJoinAndLeave(baseUrl: string, wsUrl: string) {
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  try {
+    const host = await newDebugPage(hostContext, offlineAppUrl(baseUrl, wsUrl));
+    const initialMode = await host.locator("#onlineModeLabel").textContent();
+    assert(initialMode === "LOCAL PRACTICE", `Offline menu did not show local practice mode: ${initialMode}`);
+
+    await host.locator("#createOnlineButton").click();
+    await host.waitForLoadState("domcontentloaded");
+    await host.waitForFunction(() => Boolean(window.__curveballDebug));
+    const roomCode = await waitForRoom(host);
+    const hostRoomCode = await host.locator("#onlineRoomCode").textContent();
+    assert(hostRoomCode === roomCode, `Create-room menu did not show room code: ${hostRoomCode}/${roomCode}`);
+
+    const guest = await newDebugPage(guestContext, offlineAppUrl(baseUrl, wsUrl));
+    await guest.locator("#joinRoomInput").fill(roomCode.toLowerCase());
+    await guest.locator("#joinRoomButton").click();
+    await guest.waitForLoadState("domcontentloaded");
+    await guest.waitForFunction(() => Boolean(window.__curveballDebug));
+    await guest
+      .waitForFunction((expectedRoom) => window.__curveballDebug?.snapshot().online?.roomCode === expectedRoom, roomCode, {
+        timeout: 12_000,
+      })
+      .catch(async (error) => {
+        const guestSnapshot = await snapshot(guest).catch(() => undefined);
+        const guestUrl = guest.url();
+        throw new Error(
+          `Menu guest did not receive room assignment: ${JSON.stringify({
+            roomCode,
+            guestUrl,
+            guestOnline: guestSnapshot?.online,
+            serverRoom: roomServerDebug(roomCode),
+          })}${error instanceof Error ? ` (${error.message})` : ""}`,
+        );
+      });
+    const guestRoomCode = (await snapshot(guest)).online?.roomCode;
+    assert(guestRoomCode === roomCode, `Menu join did not target the host room: ${guestRoomCode}/${roomCode}`);
+    const [hostReady, guestReady] = await Promise.all([waitForReady(host, "menu host ready"), waitForReady(guest, "menu guest ready")]);
+    assert(hostReady.online?.roomCode === roomCode && guestReady.online?.roomCode === roomCode, "Menu create/join did not connect both pages to the same room.");
+
+    const copyVisible = await host.locator("#copyInviteButton").isVisible();
+    const leaveVisible = await host.locator("#leaveRoomButton").isVisible();
+    assert(copyVisible && leaveVisible, "Online room menu did not expose copy invite and leave controls.");
+
+    await guest.locator("#leaveRoomButton").click();
+    const hostAfterLeave = await waitForOnline(host, (state) => state.online?.status === "OPPONENT LEFT", "menu leave propagation", 8_000);
+    assert(hostAfterLeave.online?.ready === false, `Intentional menu leave did not pause the host room: ${JSON.stringify(hostAfterLeave.online)}`);
+  } finally {
+    await hostContext.close();
+    await guestContext.close();
+  }
+}
+
+async function verifyOnlineMenuBotAndDirectActions(baseUrl: string, wsUrl: string) {
+  const botContext = await browser.newContext();
+  const directContext = await browser.newContext();
+  try {
+    const botPage = await newDebugPage(botContext, offlineAppUrl(baseUrl, wsUrl));
+    await botPage.locator("#onlineBotButton").click();
+    await botPage.waitForLoadState("domcontentloaded");
+    await botPage.waitForFunction(() => Boolean(window.__curveballDebug));
+    await waitForReady(botPage, "menu bot room");
+    const botMode = await botPage.locator("#onlineModeLabel").textContent();
+    const botCopyVisible = await botPage.locator("#copyInviteButton").isVisible();
+    const botLeaveVisible = await botPage.locator("#leaveRoomButton").isVisible();
+    assert(botMode === "ONLINE BOT", `Online bot action did not switch menu mode: ${botMode}`);
+    assert(!botCopyVisible && botLeaveVisible, "Online bot room should expose leave without invite copy.");
+
+    const directPage = await newDebugPage(directContext, offlineAppUrl(baseUrl, wsUrl));
+    await directPage.locator("#p2pRoomButton").click();
+    await directPage.waitForLoadState("domcontentloaded");
+    await directPage.waitForFunction(() => Boolean(window.__curveballDebug));
+    const directRoom = await waitForRoom(directPage);
+    const directSnapshot = await snapshot(directPage);
+    const directMode = await directPage.locator("#onlineModeLabel").textContent();
+    assert(directRoom && directMode === "DIRECT ROOM", `Direct action did not create a direct room menu state: ${directMode}/${directRoom}`);
+    assert(directSnapshot.online?.transportRoute === "server-signaling", `Direct action did not request P2P setup: ${JSON.stringify(directSnapshot.online)}`);
+  } finally {
+    await botContext.close();
+    await directContext.close();
   }
 }
 
@@ -694,15 +807,24 @@ try {
   const viteStarted = await startVite();
   vite = viteStarted.server;
   const baseUrl = viteStarted.baseUrl;
+  const selectedChecks = new Set((process.env.BROWSER_CHECK ?? "").split(",").map((item) => item.trim()).filter(Boolean));
+  const completedChecks: string[] = [];
 
   async function runCheck(name: string, check: () => Promise<void>) {
+    if (selectedChecks.size > 0 && !selectedChecks.has(name)) {
+      console.error(`verify:${name}:skip`);
+      return;
+    }
     console.error(`verify:${name}:start`);
     await check();
+    completedChecks.push(name);
     console.error(`verify:${name}:pass`);
   }
 
   await runCheck("two-browser-create-join", () => verifyTwoBrowserCreateJoin(baseUrl, wsUrl));
   await runCheck("reconnect-resume-after-reload", () => verifyReconnectResumeAfterReload(baseUrl, wsUrl));
+  await runCheck("online-menu-create-join-and-leave", () => verifyOnlineMenuCreateJoinAndLeave(baseUrl, wsUrl));
+  await runCheck("online-menu-bot-and-direct-actions", () => verifyOnlineMenuBotAndDirectActions(baseUrl, wsUrl));
   await runCheck("solo-online-bot-stale-recovery-and-serve", () => verifySoloBotAndStaleRecovery(baseUrl, wsUrl));
   await runCheck("local-predicted-paddle-starts-immediately", () => verifyPredictedPaddleStartsImmediately(baseUrl, wsUrl));
   await runCheck("snapshot-hold-preserves-local-serve", () => verifySnapshotHoldPreservesLocalServe(baseUrl, wsUrl));
@@ -714,16 +836,7 @@ try {
       {
         appUrl: baseUrl,
         wsUrl,
-        verified: [
-          "two-browser-create-join",
-          "reconnect-resume-after-reload",
-          "solo-online-bot-stale-recovery-and-serve",
-          "local-predicted-paddle-starts-immediately",
-          "snapshot-hold-preserves-local-serve",
-          "player-2-camera-label-serve-hint-and-pointer-wall",
-          "p2p-direct-open-close",
-          "direct-connection-failed-ui",
-        ],
+        verified: completedChecks,
       },
       null,
       2,

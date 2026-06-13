@@ -100,6 +100,16 @@ export type ConnectionRouteSnapshot = {
   serverModeAvailable: boolean;
 };
 
+export type OnlineMenuSnapshot = {
+  isOnline: boolean;
+  modeLabel: string;
+  status: string;
+  roomCode: string;
+  canCopyInvite: boolean;
+  canLeave: boolean;
+  rematchPending: boolean;
+};
+
 const fixedDt = 1 / networkTickRate;
 const inputSendIntervalTicks = 2;
 const maxHistoryTicks = networkTickRate * 6;
@@ -225,6 +235,7 @@ export class OnlineGameClient {
   private p2pFailure = false;
   private p2pOfferStarted = false;
   private p2pStatus = "OFF";
+  private rematchRequested = false;
   private reconnectToken = "";
   private reconnectAttempts = 0;
   private attemptedResume = false;
@@ -272,6 +283,12 @@ export class OnlineGameClient {
   }
 
   get serveHintOverride(): ServeHintOverride | undefined {
+    if (this.simulation.state.winner) {
+      return {
+        kicker: this.rematchRequested ? "REMATCH REQUESTED" : "MATCH COMPLETE",
+        action: this.rematchRequested ? "WAITING" : "REMATCH",
+      };
+    }
     if (this.ready) return undefined;
     return {
       kicker: this.status,
@@ -341,6 +358,18 @@ export class OnlineGameClient {
       directFailure: this.p2pFailure,
       retryAvailable: Boolean(this.options.p2pDirect && !this.playingBot && this.p2pFailure),
       serverModeAvailable: Boolean(this.options.p2pDirect && !this.playingBot && !this.p2pDirectActive && (this.p2pFailure || directRequested)),
+    };
+  }
+
+  getOnlineMenu(): OnlineMenuSnapshot {
+    return {
+      isOnline: true,
+      modeLabel: this.playingBot ? "ONLINE BOT" : this.options.p2pDirect && !this.p2pDirectDisabled ? "DIRECT ROOM" : "ONLINE ROOM",
+      status: this.status || (this.ready ? "READY" : this.connected ? "CONNECTED" : "CONNECTING"),
+      roomCode: this.roomCode,
+      canCopyInvite: Boolean(this.roomCode && !this.playingBot),
+      canLeave: Boolean(this.connected || this.roomCode),
+      rematchPending: this.rematchRequested,
     };
   }
 
@@ -433,8 +462,46 @@ export class OnlineGameClient {
     this.p2pStatus = "OFF";
   }
 
+  requestRematch() {
+    if (!this.simulation.state.winner || this.rematchRequested) return;
+    this.rematchRequested = true;
+    this.status = "REMATCH REQUESTED";
+
+    if (this.p2pDirectActive && this.assignedPlayer === 0 && this.p2pHostRoom) {
+      const events = this.p2pHostRoom.requestRematch(0);
+      if (events.length > 0) {
+        this.rematchRequested = false;
+        this.status = "";
+      }
+      this.queuedEvents.push(...events);
+      return;
+    }
+    if (this.p2pDirectActive && this.assignedPlayer === 1) {
+      this.sendPeer("reliable", { type: "requestRematch" });
+      return;
+    }
+
+    this.send("reliable", { type: "requestRematch" });
+  }
+
+  leaveRoom() {
+    const roomCode = this.roomCode;
+    if (roomCode) {
+      this.clearStoredSession(roomCode);
+    }
+    this.reconnectToken = "";
+    this.ready = false;
+    this.status = "LEFT ROOM";
+    this.send("reliable", { type: "leaveRoom" });
+    this.closePeerConnection("OFF");
+    this.socket?.close(1000, "leave");
+  }
+
   updateFixed(dt: number, input: PlayerInput) {
     const onlineInput = withOnlinePaddleLimit(input);
+    if (this.simulation.state.winner) {
+      onlineInput.actionPressed = false;
+    }
     this.lastLocalInput = clonePlayerInput(onlineInput);
     if (this.p2pHostRoom && this.p2pDirectActive) {
       const events = this.p2pHostRoom.updateFixed(dt, onlineInput);
@@ -574,6 +641,29 @@ export class OnlineGameClient {
       return;
     }
 
+    if (message.type === "rematchRequested") {
+      this.players = message.players;
+      this.rematchRequested = message.playerIndex === this.assignedPlayer || this.rematchRequested;
+      this.status = message.playerIndex === this.assignedPlayer ? "REMATCH REQUESTED" : "OPPONENT WANTS REMATCH";
+      return;
+    }
+
+    if (message.type === "rematchStarted") {
+      this.players = message.players;
+      this.rematchRequested = false;
+      this.ready = true;
+      this.status = "";
+      this.syncClockFromServerTime(message.serverTime);
+      this.localInputHistory.clear();
+      this.predictedEventsByTick.clear();
+      this.remotePaddleSamples.splice(0);
+      this.pendingLocalPredictionTick = undefined;
+      this.reconcileToAuthoritativeModel(message.model, message.tick, message.serverTime, false);
+      this.seedRemotePaddleFromModel(message.model, message.tick, message.serverTime);
+      this.queuedEvents.push(...message.events);
+      return;
+    }
+
     if (message.type === "paddleSample") {
       this.recordPaddleSamples(message.paddles, message.tick, message.serverTime);
       return;
@@ -600,6 +690,9 @@ export class OnlineGameClient {
     }
 
     if (message.type === "events") {
+      if (message.events.some((event) => event.type === "matchEnd")) {
+        this.rematchRequested = false;
+      }
       if (message.tick < this.lastEventTick) {
         this.ignoredStalePackets += 1;
         this.ignoredStaleEvents += 1;
@@ -618,6 +711,7 @@ export class OnlineGameClient {
 
     if (message.type === "playerDisconnected") {
       this.ready = false;
+      this.rematchRequested = false;
       if (this.peer || this.p2pDirectActive) {
         this.closePeerConnection("PEER DISCONNECTED");
       }
@@ -627,6 +721,7 @@ export class OnlineGameClient {
 
     if (message.type === "playerLeft") {
       this.ready = false;
+      this.rematchRequested = false;
       if (this.peer || this.p2pDirectActive) {
         this.closePeerConnection("PEER LEFT");
       }
@@ -788,7 +883,15 @@ export class OnlineGameClient {
 
     if (this.assignedPlayer === 0 && this.p2pHostRoom) {
       const message = envelope.message as ClientMessage;
-      this.p2pHostRoom.receiveMessage(message);
+      const events = this.p2pHostRoom.receiveMessage(message);
+      if (message.type === "requestRematch") {
+        this.status = "OPPONENT WANTS REMATCH";
+      }
+      if (events.length > 0) {
+        this.rematchRequested = false;
+        this.status = "";
+      }
+      this.queuedEvents.push(...events);
       return;
     }
 

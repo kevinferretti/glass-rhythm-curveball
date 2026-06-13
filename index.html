@@ -36,6 +36,26 @@
           </div>
         </section>
 
+        <section id="onlinePanel" class="online-panel" aria-label="Online play">
+          <div class="online-panel__status">
+            <span id="onlineModeLabel">LOCAL PRACTICE</span>
+            <strong id="onlineRoomCode">PRACTICE BOT</strong>
+          </div>
+          <div id="onlineSetupControls" class="online-panel__controls">
+            <button id="createOnlineButton" type="button">CREATE</button>
+            <button id="onlineBotButton" type="button">ONLINE BOT</button>
+            <button id="p2pRoomButton" type="button">DIRECT</button>
+            <div class="online-panel__join">
+              <input id="joinRoomInput" type="text" inputmode="text" autocomplete="off" maxlength="5" aria-label="Room code" placeholder="CODE" />
+              <button id="joinRoomButton" type="button">JOIN</button>
+            </div>
+          </div>
+          <div id="onlineRoomControls" class="online-panel__controls is-hidden">
+            <button id="copyInviteButton" type="button" hidden>COPY INVITE</button>
+            <button id="leaveRoomButton" type="button" hidden>LEAVE</button>
+          </div>
+        </section>
+
         <section id="connectionPanel" class="connection-panel is-hidden" aria-label="Connection route">
           <div class="connection-panel__copy">
             <span id="routeLabel">SERVER ROUTED</span>
@@ -51,7 +71,10 @@
           <span id="matchPanelKicker">MATCH WON</span>
           <strong id="matchPanelTitle">7-4</strong>
           <p id="matchPanelStats">0 HITS · LONGEST 0 · 00:00</p>
-          <button id="copyResultButton" type="button">COPY RESULT</button>
+          <div class="match-panel__actions">
+            <button id="copyResultButton" type="button">COPY RESULT</button>
+            <button id="rematchButton" type="button">REMATCH</button>
+          </div>
         </section>
 
         <button id="audioToggle" class="audio-toggle" type="button" aria-pressed="false">AUDIO START</button>
