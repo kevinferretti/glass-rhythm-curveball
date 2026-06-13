@@ -45,6 +45,8 @@
 - Use automated Playwright verification for canvas rendering, ball movement, paddle reach, and viewport framing.
 - Online multiplayer is server-authoritative over WebSocket rooms. The protocol keeps reliable and unreliable/sequenced channels explicit so WebTransport can be added later without reshaping game code.
 - Online feel should come from local prediction, opponent paddle interpolation, authoritative event fast-forward, and small visual correction blending rather than streaming rendered positions from the server.
+- Online rooms reserve disconnected player slots briefly with reconnect tokens so transient network loss does not immediately end a match.
+- Online authoritative paddle movement is speed-capped and target-clamped on both the server and browser predictor; local practice can keep direct pointer snapping.
 
 ## Deferred
 

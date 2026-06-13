@@ -15,6 +15,7 @@ export type RoomPlayer = {
 export type ClientReliableMessage =
   | { type: "createRoom" }
   | { type: "joinRoom"; roomCode: string }
+  | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
   | { type: "ping"; id: number; clientTime: number };
 
 export type ClientUnreliableMessage = {
@@ -34,10 +35,39 @@ export type NetworkPaddleSample = {
 
 export type ServerReliableMessage =
   | { type: "hello"; serverTime: number; tickRate: number; paddleSampleRate: number; snapshotRate: number }
-  | { type: "roomCreated"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
-  | { type: "roomJoined"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
+  | {
+      type: "roomCreated";
+      roomCode: string;
+      playerIndex: PlayerIndex;
+      reconnectToken: string;
+      players: RoomPlayer[];
+      tick: number;
+      serverTime: number;
+      model: GameModel;
+    }
+  | {
+      type: "roomJoined";
+      roomCode: string;
+      playerIndex: PlayerIndex;
+      reconnectToken: string;
+      players: RoomPlayer[];
+      tick: number;
+      serverTime: number;
+      model: GameModel;
+    }
+  | {
+      type: "roomResumed";
+      roomCode: string;
+      playerIndex: PlayerIndex;
+      reconnectToken: string;
+      players: RoomPlayer[];
+      tick: number;
+      serverTime: number;
+      model: GameModel;
+    }
   | { type: "roomReady"; roomCode: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
-  | { type: "events"; tick: number; serverTime: number; events: SimulationEvent[]; model: GameModel }
+  | { type: "events"; roomCode: string; tick: number; serverTime: number; events: SimulationEvent[]; model: GameModel }
+  | { type: "playerDisconnected"; playerIndex: PlayerIndex; players: RoomPlayer[]; reconnectGraceMs: number }
   | { type: "playerLeft"; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | { type: "pong"; id: number; clientTime: number; serverTime: number }
   | { type: "error"; code: string; message: string };

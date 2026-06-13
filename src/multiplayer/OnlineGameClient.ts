@@ -1,6 +1,7 @@
 import { GameSimulation } from "../game/GameSimulation";
 import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 import { cloneVec3, lengthVec3, type Vec2, type Vec3 } from "../game/vector";
+import { multiplayer } from "../config";
 import {
   makeEnvelope,
   networkTickRate,
@@ -33,6 +34,13 @@ type RemotePaddleSample = {
   target: Vec2;
 };
 
+type StoredRoomSession = {
+  url: string;
+  roomCode: string;
+  playerIndex: PlayerIndex;
+  reconnectToken: string;
+};
+
 const fixedDt = 1 / networkTickRate;
 const inputSendIntervalTicks = 2;
 const maxHistoryTicks = networkTickRate * 6;
@@ -51,6 +59,7 @@ const emptyLocalInput: PlayerInput = {
   targetY: 0,
   pointerActive: false,
   actionPressed: false,
+  maxSpeed: multiplayer.maxPaddleSpeed,
 };
 
 function cloneInput(input: PlayerInput): PlayerInput {
@@ -67,6 +76,13 @@ function fallbackInput(input: PlayerInput): PlayerInput {
   return {
     ...cloneInput(input),
     actionPressed: false,
+  };
+}
+
+function withOnlinePaddleLimit(input: PlayerInput): PlayerInput {
+  return {
+    ...cloneInput(input),
+    maxSpeed: multiplayer.maxPaddleSpeed,
   };
 }
 
@@ -140,6 +156,7 @@ export class OnlineGameClient {
   private lastSnapshotTick = -1;
   private lastEventTick = -1;
   private pingTimer?: number;
+  private reconnectTimer?: number;
   private pingId = 1;
   private readonly queuedEvents: SimulationEvent[] = [];
   private readonly localInputHistory = new Map<number, PlayerInput>();
@@ -151,6 +168,9 @@ export class OnlineGameClient {
   private connected = false;
   private ready = false;
   private roomCode = "";
+  private reconnectToken = "";
+  private reconnectAttempts = 0;
+  private attemptedResume = false;
   private predictedTick = 0;
   private pendingLocalPredictionTick?: number;
   private lastLocalInput: PlayerInput = emptyLocalInput;
@@ -191,41 +211,91 @@ export class OnlineGameClient {
     return this.ballVisualOffset;
   }
 
+  getNetworkDebug() {
+    return {
+      roomCode: this.roomCode,
+      localPlayer: this.assignedPlayer,
+      ready: this.ready,
+      connected: this.connected,
+      status: this.status,
+      rttMs: Math.round(this.rttMs),
+      rttJitterMs: Math.round(this.rttJitterMs),
+      paddleJitterMs: Math.round(this.paddleJitterMs),
+      interpolationDelayTicks: this.interpolationDelayTicks(),
+      predictedTick: this.predictedTick,
+      remoteSamples: this.remotePaddleSamples.length,
+      reconnectAttempts: this.reconnectAttempts,
+    };
+  }
+
   connect() {
-    if (this.socket) return;
-    this.socket = new WebSocket(this.options.url);
-    this.socket.addEventListener("open", () => {
+    if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return;
+    const socket = new WebSocket(this.options.url);
+    this.socket = socket;
+
+    socket.addEventListener("open", () => {
+      if (this.socket !== socket) return;
       this.connected = true;
-      this.status = this.options.roomCode ? "JOINING ROOM" : "CREATING ROOM";
-      if (this.options.roomCode) {
-        this.send("reliable", { type: "joinRoom", roomCode: this.options.roomCode });
+      this.lastUnreliableSequence = -1;
+      this.reconnectAttempts = 0;
+      this.clearReconnectTimer();
+      const preferredRoomCode = this.roomCode || this.options.roomCode;
+      const storedSession = preferredRoomCode ? this.loadStoredSession(preferredRoomCode) : undefined;
+      if (storedSession) {
+        this.roomCode = storedSession.roomCode;
+        this.assignedPlayer = storedSession.playerIndex;
+        this.reconnectToken = storedSession.reconnectToken;
+        this.attemptedResume = true;
+        this.status = "RESUMING ROOM";
+        this.send("reliable", {
+          type: "resumeRoom",
+          roomCode: storedSession.roomCode,
+          playerIndex: storedSession.playerIndex,
+          reconnectToken: storedSession.reconnectToken,
+        });
+      } else if (preferredRoomCode) {
+        this.attemptedResume = false;
+        this.status = "JOINING ROOM";
+        this.send("reliable", { type: "joinRoom", roomCode: preferredRoomCode });
       } else {
+        this.attemptedResume = false;
+        this.status = "CREATING ROOM";
         this.send("reliable", { type: "createRoom" });
       }
       this.startPing();
     });
-    this.socket.addEventListener("message", (event) => {
+    socket.addEventListener("message", (event) => {
+      if (this.socket !== socket) return;
       this.handleRawMessage(String(event.data));
     });
-    this.socket.addEventListener("close", () => {
+    socket.addEventListener("close", () => {
+      if (this.socket !== socket) return;
+      this.socket = undefined;
       this.connected = false;
       this.ready = false;
-      this.status = "DISCONNECTED";
       this.stopPing();
+      if (this.roomCode && this.reconnectToken) {
+        this.status = "RECONNECTING";
+        this.scheduleReconnect();
+      } else {
+        this.status = "DISCONNECTED";
+      }
     });
-    this.socket.addEventListener("error", () => {
+    socket.addEventListener("error", () => {
+      if (this.socket !== socket) return;
       this.status = "CONNECTION ERROR";
     });
   }
 
   updateFixed(dt: number, input: PlayerInput) {
-    this.lastLocalInput = cloneInput(input);
-    this.sendInput(this.predictedTick, input);
+    const onlineInput = withOnlinePaddleLimit(input);
+    this.lastLocalInput = cloneInput(onlineInput);
+    this.sendInput(this.predictedTick, onlineInput);
     if (!this.ready) return [];
 
     const tick = this.predictedTick;
-    this.rememberLocalInput(tick, input);
-    const predictedEvents = this.simulation.updateFixed(dt, this.makeInputPair(tick, input), tick);
+    this.rememberLocalInput(tick, onlineInput);
+    const predictedEvents = this.simulation.updateFixed(dt, this.makeInputPair(tick, onlineInput), tick);
     this.predictedTick += 1;
     this.predictedEventsByTick.set(this.predictedTick, predictedEvents);
     if (this.hasLocalPredictionEvent(predictedEvents)) {
@@ -290,10 +360,13 @@ export class OnlineGameClient {
       return;
     }
 
-    if (message.type === "roomCreated" || message.type === "roomJoined") {
+    if (message.type === "roomCreated" || message.type === "roomJoined" || message.type === "roomResumed") {
       this.roomCode = message.roomCode;
       this.assignedPlayer = message.playerIndex;
+      this.reconnectToken = message.reconnectToken;
+      this.attemptedResume = false;
       this.ready = false;
+      this.storeSession(message.roomCode, message.playerIndex, message.reconnectToken);
       this.syncClockFromServerTime(message.serverTime);
       this.initializeFromAuthoritativeModel(message.model, message.tick);
       this.seedRemotePaddleFromModel(message.model, message.tick, message.serverTime);
@@ -345,6 +418,12 @@ export class OnlineGameClient {
       return;
     }
 
+    if (message.type === "playerDisconnected") {
+      this.ready = false;
+      this.status = "OPPONENT RECONNECTING";
+      return;
+    }
+
     if (message.type === "playerLeft") {
       this.ready = false;
       this.status = "OPPONENT LEFT";
@@ -357,6 +436,16 @@ export class OnlineGameClient {
     }
 
     if (message.type === "error") {
+      const preferredRoomCode = this.roomCode || this.options.roomCode;
+      if (message.code === "resume_denied" && this.attemptedResume && preferredRoomCode) {
+        this.clearStoredSession(preferredRoomCode);
+        this.reconnectToken = "";
+        this.attemptedResume = false;
+        this.status = "JOINING ROOM";
+        this.send("reliable", { type: "joinRoom", roomCode: preferredRoomCode });
+        return;
+      }
+
       this.ready = false;
       this.status = message.message.toUpperCase();
     }
@@ -580,6 +669,72 @@ export class OnlineGameClient {
     if (this.pingTimer === undefined) return;
     window.clearInterval(this.pingTimer);
     this.pingTimer = undefined;
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnectTimer !== undefined) return;
+    const delay = clamp(
+      multiplayer.reconnectBaseDelayMs * 2 ** this.reconnectAttempts,
+      multiplayer.reconnectBaseDelayMs,
+      multiplayer.reconnectMaxDelayMs,
+    );
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = undefined;
+      this.connect();
+    }, delay);
+  }
+
+  private clearReconnectTimer() {
+    if (this.reconnectTimer === undefined) return;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+  }
+
+  private storageKey(roomCode: string) {
+    return `curveball:multiplayer:${this.options.url}:${roomCode}`;
+  }
+
+  private loadStoredSession(roomCode: string): StoredRoomSession | undefined {
+    try {
+      const raw = window.localStorage.getItem(this.storageKey(roomCode));
+      if (!raw) return undefined;
+      const session = JSON.parse(raw) as StoredRoomSession;
+      if (
+        session.url === this.options.url &&
+        session.roomCode === roomCode &&
+        (session.playerIndex === 0 || session.playerIndex === 1) &&
+        typeof session.reconnectToken === "string" &&
+        session.reconnectToken.length > 0
+      ) {
+        return session;
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  private storeSession(roomCode: string, playerIndex: PlayerIndex, reconnectToken: string) {
+    try {
+      const session: StoredRoomSession = {
+        url: this.options.url,
+        roomCode,
+        playerIndex,
+        reconnectToken,
+      };
+      window.localStorage.setItem(this.storageKey(roomCode), JSON.stringify(session));
+    } catch {
+      // Losing resumability is acceptable when storage is unavailable.
+    }
+  }
+
+  private clearStoredSession(roomCode: string) {
+    try {
+      window.localStorage.removeItem(this.storageKey(roomCode));
+    } catch {
+      // Storage may be disabled.
+    }
   }
 
   private send(channel: TransportChannel, message: ClientMessage) {

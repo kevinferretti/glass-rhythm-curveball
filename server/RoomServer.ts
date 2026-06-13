@@ -1,6 +1,8 @@
 import { createServer, type Server as HttpServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 
+import { arena, multiplayer } from "../src/config";
 import { GameSimulation } from "../src/game/GameSimulation";
 import { cloneGameModel, type GameModel, type PaddleState, type PlayerIndex, type PlayerInput } from "../src/game/state";
 import {
@@ -33,15 +35,24 @@ type ClientConnection = {
   id: string;
   ws: WebSocket;
   sequence: number;
+  lastReliableSequence: number;
+  lastUnreliableSequence: number;
   room?: Room;
   playerIndex?: PlayerIndex;
+};
+
+type PlayerSlot = {
+  connection?: ClientConnection;
+  reconnectToken?: string;
+  disconnectedAt?: number;
+  cleanupTimer?: NodeJS.Timeout;
 };
 
 type Room = {
   code: string;
   simulation: GameSimulation;
   tick: number;
-  players: [ClientConnection | undefined, ClientConnection | undefined];
+  players: [PlayerSlot, PlayerSlot];
   inputs: [QueuedInput, QueuedInput];
   interval?: NodeJS.Timeout;
 };
@@ -61,9 +72,9 @@ function emptyQueuedInput(): QueuedInput {
 }
 
 function roomPlayers(room: Room): RoomPlayer[] {
-  return room.players.map((player, index) => ({
+  return room.players.map((slot, index) => ({
     index: index as PlayerIndex,
-    connected: Boolean(player),
+    connected: Boolean(slot.connection),
   }));
 }
 
@@ -71,13 +82,33 @@ function sanitizeNumber(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-function sanitizeInput(input: PlayerInput | undefined, previous: QueuedInput): QueuedInput {
+function clampNumber(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function sanitizeInput(input: PlayerInput | undefined, previous: QueuedInput, paddle: PaddleState): QueuedInput {
+  const limitX = arena.width / 2 - paddle.size / 2 - 0.08;
+  const limitY = arena.height / 2 - paddle.size / 2 - 0.08;
   return {
-    targetX: sanitizeNumber(input?.targetX, previous.targetX),
-    targetY: sanitizeNumber(input?.targetY, previous.targetY),
+    targetX: clampNumber(sanitizeNumber(input?.targetX, previous.targetX), -limitX, limitX),
+    targetY: clampNumber(sanitizeNumber(input?.targetY, previous.targetY), -limitY, limitY),
     pointerActive: Boolean(input?.pointerActive),
     actionQueued: previous.actionQueued || Boolean(input?.actionPressed),
   };
+}
+
+function createReconnectToken() {
+  return randomBytes(24).toString("base64url");
+}
+
+function clearSlotCleanup(slot: PlayerSlot) {
+  if (!slot.cleanupTimer) return;
+  clearTimeout(slot.cleanupTimer);
+  slot.cleanupTimer = undefined;
+}
+
+function slotIsClaimed(slot: PlayerSlot) {
+  return Boolean(slot.connection || slot.reconnectToken);
 }
 
 function serializeModel(model: GameModel) {
@@ -98,6 +129,7 @@ export class CurveballRoomServer {
   private readonly wsServer: WebSocketServer;
   private readonly rooms = new Map<string, Room>();
   private nextClientId = 1;
+  private closing = false;
 
   constructor() {
     this.httpServer = createServer((request, response) => {
@@ -131,8 +163,12 @@ export class CurveballRoomServer {
   }
 
   close() {
+    this.closing = true;
     for (const room of this.rooms.values()) {
       this.stopRoom(room);
+      for (const slot of room.players) {
+        clearSlotCleanup(slot);
+      }
     }
 
     for (const client of this.wsServer.clients) {
@@ -161,6 +197,8 @@ export class CurveballRoomServer {
       id: `${this.nextClientId}`,
       ws,
       sequence: 0,
+      lastReliableSequence: -1,
+      lastUnreliableSequence: -1,
     };
     this.nextClientId += 1;
 
@@ -197,6 +235,14 @@ export class CurveballRoomServer {
       return;
     }
 
+    if (envelope.channel === "unreliableSequenced") {
+      if (envelope.sequence <= client.lastUnreliableSequence) return;
+      client.lastUnreliableSequence = envelope.sequence;
+    } else {
+      if (envelope.sequence <= client.lastReliableSequence) return;
+      client.lastReliableSequence = envelope.sequence;
+    }
+
     this.handleMessage(client, envelope.message);
   }
 
@@ -205,6 +251,8 @@ export class CurveballRoomServer {
       this.createRoom(client);
     } else if (message.type === "joinRoom") {
       this.joinRoom(client, message.roomCode);
+    } else if (message.type === "resumeRoom") {
+      this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
     } else if (message.type === "input") {
       this.updateInput(client, message.input);
     } else if (message.type === "ping") {
@@ -227,7 +275,7 @@ export class CurveballRoomServer {
       code: this.createRoomCode(),
       simulation: new GameSimulation(),
       tick: 0,
-      players: [client, undefined],
+      players: [{ connection: client, reconnectToken: createReconnectToken() }, {}],
       inputs: [emptyQueuedInput(), emptyQueuedInput()],
     };
     this.rooms.set(room.code, room);
@@ -241,6 +289,7 @@ export class CurveballRoomServer {
       type: "roomCreated",
       roomCode: room.code,
       playerIndex: 0,
+      reconnectToken: room.players[0].reconnectToken ?? "",
       players: roomPlayers(room),
       tick: room.tick,
       serverTime: Date.now(),
@@ -248,6 +297,7 @@ export class CurveballRoomServer {
     });
     this.send(client, "reliable", {
       type: "events",
+      roomCode: room.code,
       tick: room.tick,
       serverTime: Date.now(),
       events: initialEvents,
@@ -268,21 +318,78 @@ export class CurveballRoomServer {
       return;
     }
 
-    const index = room.players[0] ? 1 : 0;
-    if (room.players[index]) {
+    const index = room.players.findIndex((slot) => !slotIsClaimed(slot));
+    if (index < 0) {
       this.sendError(client, "room_full", "Room already has two players.");
       return;
     }
 
-    room.players[index] = client;
+    const playerIndex = index as PlayerIndex;
+    room.players[playerIndex] = { connection: client, reconnectToken: createReconnectToken() };
     client.room = room;
-    client.playerIndex = index as PlayerIndex;
+    client.playerIndex = playerIndex;
     client.sequence = 0;
 
     this.send(client, "reliable", {
       type: "roomJoined",
       roomCode: room.code,
       playerIndex: client.playerIndex,
+      reconnectToken: room.players[playerIndex].reconnectToken ?? "",
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      model: serializeModel(room.simulation.model),
+    });
+
+    if (this.roomIsReady(room)) {
+      this.broadcast(room, "reliable", {
+        type: "roomReady",
+        roomCode: room.code,
+        players: roomPlayers(room),
+        tick: room.tick,
+        serverTime: Date.now(),
+        model: serializeModel(room.simulation.model),
+      });
+      this.startRoom(room);
+    }
+  }
+
+  private resumeRoom(client: ClientConnection, requestedCode: string, playerIndex: PlayerIndex, reconnectToken: string) {
+    if (client.room) {
+      this.sendError(client, "already_in_room", "Client is already in a room.");
+      return;
+    }
+
+    const roomCode = requestedCode.trim().toUpperCase();
+    const room = this.rooms.get(roomCode);
+    if (!room) {
+      this.sendError(client, "room_not_found", "Room code was not found.");
+      return;
+    }
+
+    const slot = room.players[playerIndex];
+    if (!slot?.reconnectToken || slot.reconnectToken !== reconnectToken) {
+      this.sendError(client, "resume_denied", "Room resume token was not valid.");
+      return;
+    }
+
+    if (slot.connection) {
+      this.sendError(client, "slot_connected", "Player is already connected.");
+      return;
+    }
+
+    clearSlotCleanup(slot);
+    slot.connection = client;
+    slot.disconnectedAt = undefined;
+    client.room = room;
+    client.playerIndex = playerIndex;
+    client.sequence = 0;
+
+    this.send(client, "reliable", {
+      type: "roomResumed",
+      roomCode: room.code,
+      playerIndex,
+      reconnectToken,
       players: roomPlayers(room),
       tick: room.tick,
       serverTime: Date.now(),
@@ -305,7 +412,8 @@ export class CurveballRoomServer {
   private updateInput(client: ClientConnection, input: PlayerInput) {
     if (!client.room || client.playerIndex === undefined) return;
     const current = client.room.inputs[client.playerIndex];
-    client.room.inputs[client.playerIndex] = sanitizeInput(input, current);
+    const paddle = client.playerIndex === 0 ? client.room.simulation.player : client.room.simulation.bot;
+    client.room.inputs[client.playerIndex] = sanitizeInput(input, current, paddle);
   }
 
   private startRoom(room: Room) {
@@ -333,6 +441,7 @@ export class CurveballRoomServer {
         targetY: input.targetY,
         pointerActive: input.pointerActive,
         actionPressed: input.actionQueued,
+        maxSpeed: multiplayer.maxPaddleSpeed,
       };
       input.actionQueued = false;
       return tickInput;
@@ -344,6 +453,7 @@ export class CurveballRoomServer {
     if (events.length > 0) {
       this.broadcast(room, "reliable", {
         type: "events",
+        roomCode: room.code,
         tick: room.tick,
         serverTime: Date.now(),
         events,
@@ -375,27 +485,51 @@ export class CurveballRoomServer {
   private removeClient(client: ClientConnection) {
     const room = client.room;
     const playerIndex = client.playerIndex;
-    if (!room || playerIndex === undefined || room.players[playerIndex] !== client) return;
+    if (!room || playerIndex === undefined || room.players[playerIndex].connection !== client) return;
 
-    room.players[playerIndex] = undefined;
+    const slot = room.players[playerIndex];
+    slot.connection = undefined;
+    slot.disconnectedAt = Date.now();
     client.room = undefined;
     client.playerIndex = undefined;
     this.stopRoom(room);
 
-    if (!room.players[0] && !room.players[1]) {
+    if (this.closing) return;
+
+    if (!room.players[0].connection && !room.players[1].connection && !room.players[0].reconnectToken && !room.players[1].reconnectToken) {
       this.rooms.delete(room.code);
       return;
     }
 
     this.broadcast(room, "reliable", {
-      type: "playerLeft",
+      type: "playerDisconnected",
       playerIndex,
       players: roomPlayers(room),
+      reconnectGraceMs: multiplayer.reconnectGraceMs,
     });
+
+    clearSlotCleanup(slot);
+    slot.cleanupTimer = setTimeout(() => {
+      if (slot.connection || slot.disconnectedAt === undefined) return;
+      slot.reconnectToken = undefined;
+      slot.disconnectedAt = undefined;
+      slot.cleanupTimer = undefined;
+
+      if (!slotIsClaimed(room.players[0]) && !slotIsClaimed(room.players[1])) {
+        this.rooms.delete(room.code);
+        return;
+      }
+
+      this.broadcast(room, "reliable", {
+        type: "playerLeft",
+        playerIndex,
+        players: roomPlayers(room),
+      });
+    }, multiplayer.reconnectGraceMs);
   }
 
   private roomIsReady(room: Room) {
-    return Boolean(room.players[0] && room.players[1]);
+    return Boolean(room.players[0].connection && room.players[1].connection);
   }
 
   private createRoomCode() {
@@ -411,8 +545,8 @@ export class CurveballRoomServer {
 
   private broadcast(room: Room, channel: TransportChannel, message: ServerMessage) {
     for (const client of room.players) {
-      if (client) {
-        this.send(client, channel, message);
+      if (client.connection) {
+        this.send(client.connection, channel, message);
       }
     }
   }

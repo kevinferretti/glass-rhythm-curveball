@@ -40,3 +40,10 @@ export const physics = {
   cornerEscapeImpulse: 1.25,
   cornerSpinDamping: 0.58,
 };
+
+export const multiplayer = {
+  maxPaddleSpeed: 24,
+  reconnectGraceMs: 30_000,
+  reconnectBaseDelayMs: 450,
+  reconnectMaxDelayMs: 5_000,
+};

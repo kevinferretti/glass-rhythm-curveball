@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 
 import { CurveballRoomServer } from "../server/RoomServer";
+import { arena, multiplayer } from "../src/config";
 import {
   makeEnvelope,
   networkTickRate,
@@ -11,6 +12,7 @@ import {
   type ServerMessage,
   type TransportChannel,
 } from "../src/multiplayer/protocol";
+import { lengthVec2 } from "../src/game/vector";
 
 type MessagePredicate = (message: ServerMessage) => boolean;
 
@@ -80,6 +82,7 @@ const url = `ws://127.0.0.1:${port}/multiplayer`;
 
 const first = new TestClient(url);
 const second = new TestClient(url);
+let resumedSecond: TestClient | undefined;
 
 try {
   await first.waitForOpen();
@@ -97,6 +100,9 @@ try {
   const joined = await second.waitFor((message) => message.type === "roomJoined", "roomJoined");
   if (joined.type !== "roomJoined" || joined.playerIndex !== 1) {
     throw new Error(`Second client did not join as player 1: ${JSON.stringify(joined)}`);
+  }
+  if (!joined.reconnectToken) {
+    throw new Error("Joined client did not receive a reconnect token.");
   }
 
   await first.waitFor((message) => message.type === "roomReady", "first roomReady");
@@ -157,9 +163,59 @@ try {
     throw new Error(`Authoritative player input did not reach the simulation: ${JSON.stringify(snapshot.model.player.pos)}`);
   }
 
-  console.log(`Multiplayer room ${created.roomCode} created, joined, served, and synchronized.`);
+  first.send("unreliableSequenced", {
+    type: "input",
+    tick: snapshot.tick + 1,
+    input: {
+      targetX: 999,
+      targetY: -999,
+      pointerActive: true,
+      actionPressed: false,
+    },
+  });
+
+  const validationSnapshot = await first.waitFor(
+    (message) => message.type === "snapshot" && message.tick > snapshot.tick,
+    "validated snapshot",
+  );
+  if (validationSnapshot.type !== "snapshot") throw new Error("Unexpected validation snapshot response.");
+  const limit = arena.width / 2 - validationSnapshot.model.player.size / 2 - 0.08;
+  if (Math.abs(validationSnapshot.model.player.target.x - limit) > 0.001 || Math.abs(validationSnapshot.model.player.target.y + limit) > 0.001) {
+    throw new Error(`Server did not clamp impossible paddle target: ${JSON.stringify(validationSnapshot.model.player.target)}`);
+  }
+  if (lengthVec2(validationSnapshot.model.player.vel) > multiplayer.maxPaddleSpeed + 0.001) {
+    throw new Error(`Server did not cap authoritative paddle speed: ${JSON.stringify(validationSnapshot.model.player.vel)}`);
+  }
+
+  second.close();
+  await first.waitFor((message) => message.type === "playerDisconnected" && message.playerIndex === 1, "playerDisconnected");
+
+  resumedSecond = new TestClient(url);
+  await resumedSecond.waitForOpen();
+  await resumedSecond.waitFor((message) => message.type === "hello", "resume hello");
+  resumedSecond.send("reliable", {
+    type: "resumeRoom",
+    roomCode: created.roomCode,
+    playerIndex: 1,
+    reconnectToken: joined.reconnectToken,
+  });
+  const resumed = await resumedSecond.waitFor((message) => message.type === "roomResumed", "roomResumed");
+  if (resumed.type !== "roomResumed" || resumed.playerIndex !== 1 || resumed.roomCode !== created.roomCode) {
+    throw new Error(`Second client did not resume the original room: ${JSON.stringify(resumed)}`);
+  }
+  await first.waitFor(
+    (message) => message.type === "roomReady" && message.tick >= validationSnapshot.tick,
+    "first roomReady after resume",
+  );
+  await resumedSecond.waitFor(
+    (message) => message.type === "roomReady" && message.tick >= validationSnapshot.tick,
+    "second roomReady after resume",
+  );
+
+  console.log(`Multiplayer room ${created.roomCode} created, joined, served, validated, reconnected, and synchronized.`);
 } finally {
   first.close();
   second.close();
+  resumedSecond?.close();
   await server.close();
 }

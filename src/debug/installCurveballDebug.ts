@@ -1,4 +1,5 @@
 import type { GameSimulation } from "../game/GameSimulation";
+import type { OnlineGameClient } from "../multiplayer/OnlineGameClient";
 import type { GameScene } from "../rendering/GameScene";
 import type { ScreenBounds } from "../types";
 
@@ -14,6 +15,7 @@ declare global {
         serveBallZ: number;
         rally: number;
         paddleLimit: [number, number];
+        online?: ReturnType<OnlineGameClient["getNetworkDebug"]>;
         screen: {
           viewport: [number, number];
           nearGoal: ScreenBounds;
@@ -29,7 +31,7 @@ declare global {
   }
 }
 
-export function installCurveballDebug(simulation: GameSimulation, view: GameScene) {
+export function installCurveballDebug(simulation: GameSimulation, view: GameScene, onlineClient?: OnlineGameClient) {
   window.__curveballDebug = {
     snapshot: () => {
       const paddleLimit = simulation.getPaddleLimit(simulation.player);
@@ -42,6 +44,7 @@ export function installCurveballDebug(simulation: GameSimulation, view: GameScen
         serveBallZ: simulation.getServeBallZ(),
         rally: simulation.state.rally,
         paddleLimit,
+        online: onlineClient?.getNetworkDebug(),
         screen: {
           viewport: [window.innerWidth, window.innerHeight],
           nearGoal: view.nearGoalScreenBounds(simulation.player),

@@ -42,7 +42,7 @@ function resize() {
 }
 
 window.addEventListener("resize", resize);
-installCurveballDebug(simulation, view);
+installCurveballDebug(simulation, view, onlineClient);
 
 let accumulator = 0;
 let previous = performance.now();
