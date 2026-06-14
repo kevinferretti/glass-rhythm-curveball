@@ -29,7 +29,7 @@ verify:
   stage: verify
   image: node:22-bookworm
   tags:
-    - shipshape-audit
+    - curveball-ci
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       when: on_success
@@ -48,7 +48,7 @@ deploy:ovh:
   stage: deploy
   image: alpine:3.20
   tags:
-    - shipshape-audit
+    - curveball-ci
   needs:
     - verify
   resource_group: curveball-ovh-production
