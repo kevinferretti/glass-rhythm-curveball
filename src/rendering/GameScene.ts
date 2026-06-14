@@ -58,6 +58,9 @@ const arenaCornerRailOpacity = 0.48;
 const arenaRailThickness = 0.058;
 const paddleGridDivisions = 4;
 const paddleCellFlashDuration = 0.26;
+const scoreHoldDuration = 1;
+const scoreHoldFadeSeconds = 0.18;
+const scoreHoldColor = new THREE.Color("#ff1828");
 
 type TrailPoint = {
   x: number;
@@ -158,6 +161,7 @@ export class GameScene {
   private readonly playerPaddle: PaddleVisual;
   private readonly botPaddle: PaddleVisual;
   private readonly ballMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshPhysicalMaterial>;
+  private readonly scoreHoldOverlay: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   private readonly trailPoints: TrailPoint[] = Array.from({ length: maxTrailPoints }, () => ({ x: 0, y: 0, z: 0 }));
   private trailPointCount = 0;
   private readonly trailGeometry: THREE.BufferGeometry;
@@ -173,6 +177,7 @@ export class GameScene {
   private readonly depthFrame: THREE.LineSegments;
   private readonly depthColor = new THREE.Color();
   private readonly impactHoldPosition = new THREE.Vector3();
+  private readonly scoreHoldPosition = new THREE.Vector3();
   private cameraHomeZ = 0;
   private pixelRatioCap = 1;
   private currentPixelRatio = 1;
@@ -180,6 +185,7 @@ export class GameScene {
   private fastFrameCount = 0;
   private impactHoldTimer = 0;
   private impactHoldDuration = 0.034;
+  private scoreHoldTimer = 0;
   private cameraPunch = 0;
   private ballSquash = 0;
   private scoreFlash = 0;
@@ -251,6 +257,20 @@ export class GameScene {
       }),
     );
     this.scene.add(this.ballMesh);
+
+    this.scoreHoldOverlay = new THREE.Mesh(
+      new THREE.SphereGeometry(0.214, 34, 18),
+      new THREE.MeshBasicMaterial({
+        color: scoreHoldColor,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+      }),
+    );
+    this.scoreHoldOverlay.visible = false;
+    this.scoreHoldOverlay.renderOrder = 3;
+    this.scene.add(this.scoreHoldOverlay);
 
     const initialBallPoint = new THREE.Vector3(0, 0, -arena.wallZ + paddles.wallInset + physics.serveBallOffset);
     for (let i = 0; i < maxTrailPoints; i += 1) {
@@ -330,6 +350,12 @@ export class GameScene {
       cameraHomeZ: this.cameraHomeZ,
       pixelRatio: this.currentPixelRatio,
       pixelRatioCap: this.pixelRatioCap,
+      scoreHoldTimer: this.scoreHoldTimer,
+      scoreHoldPosition: {
+        x: this.scoreHoldPosition.x,
+        y: this.scoreHoldPosition.y,
+        z: this.scoreHoldPosition.z,
+      },
       viewport: { ...this.viewport },
     };
   }
@@ -350,14 +376,20 @@ export class GameScene {
   }
 
   applySimulationEvents(events: readonly SimulationEvent[]) {
+    const hasScore = events.some((event) => event.type === "score");
     for (const event of events) {
       if (event.type === "trailCleared") {
         this.clearTrail();
+      } else if (event.type === "ballReset") {
+        if (!hasScore) {
+          this.scoreHoldTimer = 0;
+        }
       } else if (event.type === "wallBounce") {
         this.makeWallImpactPulse(event.x, event.y, event.z, event.axis, event.axis === "x" ? colors.cyanDim : colors.amberDim);
         this.registerImpact(event.x, event.y, event.z, 0.28, 0.02);
         this.vibrate(5);
       } else if (event.type === "serve") {
+        this.scoreHoldTimer = 0;
         this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, 0.3, 0.024);
       } else if (event.type === "paddleHit") {
         this.flashPaddleCell(event.player === 0 ? this.playerPaddle : this.botPaddle, event.ball.pos.x, event.ball.pos.y, event.player === this.localPlayer ? 0.52 : 0.42);
@@ -366,6 +398,8 @@ export class GameScene {
           this.vibrate(12);
         }
       } else if (event.type === "score") {
+        this.scoreHoldPosition.set(event.impact.x, event.impact.y, event.impact.z);
+        this.scoreHoldTimer = scoreHoldDuration;
         this.cameraPunch = Math.max(this.cameraPunch, 0.48);
         this.scoreFlash = Math.max(this.scoreFlash, 1);
         this.vibrate(32);
@@ -404,17 +438,27 @@ export class GameScene {
           },
         }
       : context.ball;
-    const displayedBall =
-      this.impactHoldTimer > 0
-        ? {
-            ...visualBall,
-            pos: {
-              x: THREE.MathUtils.lerp(visualBall.pos.x, this.impactHoldPosition.x, this.impactHoldTimer / this.impactHoldDuration),
-              y: THREE.MathUtils.lerp(visualBall.pos.y, this.impactHoldPosition.y, this.impactHoldTimer / this.impactHoldDuration),
-              z: THREE.MathUtils.lerp(visualBall.pos.z, this.impactHoldPosition.z, this.impactHoldTimer / this.impactHoldDuration),
-            },
-          }
-        : visualBall;
+    const scoreHoldTimer = this.scoreHoldTimer;
+    let displayedBall = visualBall;
+    if (scoreHoldTimer > 0) {
+      displayedBall = {
+        ...visualBall,
+        pos: {
+          x: this.scoreHoldPosition.x,
+          y: this.scoreHoldPosition.y,
+          z: this.scoreHoldPosition.z,
+        },
+      };
+    } else if (this.impactHoldTimer > 0) {
+      displayedBall = {
+        ...visualBall,
+        pos: {
+          x: THREE.MathUtils.lerp(visualBall.pos.x, this.impactHoldPosition.x, this.impactHoldTimer / this.impactHoldDuration),
+          y: THREE.MathUtils.lerp(visualBall.pos.y, this.impactHoldPosition.y, this.impactHoldTimer / this.impactHoldDuration),
+          z: THREE.MathUtils.lerp(visualBall.pos.z, this.impactHoldPosition.z, this.impactHoldTimer / this.impactHoldDuration),
+        },
+      };
+    }
     const visualContext: VisualContext =
       displayedBall === context.ball
         ? context
@@ -426,6 +470,7 @@ export class GameScene {
           };
 
     this.impactHoldTimer = Math.max(0, this.impactHoldTimer - dt);
+    this.scoreHoldTimer = Math.max(0, this.scoreHoldTimer - dt);
     this.cameraPunch = THREE.MathUtils.lerp(this.cameraPunch, 0, 1 - Math.exp(-8.4 * dt));
     this.ballSquash = THREE.MathUtils.lerp(this.ballSquash, 0, 1 - Math.exp(-12 * dt));
     this.scoreFlash = THREE.MathUtils.lerp(this.scoreFlash, 0, 1 - Math.exp(-3.8 * dt));
@@ -433,6 +478,7 @@ export class GameScene {
     this.updatePaddleMesh(this.playerPaddle, context.player, dt);
     this.updatePaddleMesh(this.botPaddle, context.bot, dt);
     this.ballMesh.position.set(displayedBall.pos.x, displayedBall.pos.y, displayedBall.pos.z);
+    this.scoreHoldOverlay.position.copy(this.ballMesh.position);
     const localPaddle = this.getLocalPaddle(context);
     const remotePaddle = this.getRemotePaddle(context);
     const nearAmount = this.getBallNearAmount(displayedBall, localPaddle, remotePaddle);
@@ -441,8 +487,19 @@ export class GameScene {
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
     const ballMaterial = this.ballMesh.material;
     ballMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.42, 1.38, Math.max(spinAmount * 0.8, paceAmount, nearAmount * 0.62));
+    const scoreHoldAmount = scoreHoldTimer > 0 ? THREE.MathUtils.clamp(scoreHoldTimer / Math.max(scoreHoldFadeSeconds, 0.001), 0, 1) : 0;
+    ballMaterial.envMapIntensity = THREE.MathUtils.lerp(1.25, 0.42, scoreHoldAmount);
+    ballMaterial.transmission = THREE.MathUtils.lerp(0.1, 0.02, scoreHoldAmount);
+    if (scoreHoldTimer > 0) {
+      ballMaterial.color.lerp(scoreHoldColor, scoreHoldAmount);
+      ballMaterial.emissive.lerp(scoreHoldColor, scoreHoldAmount);
+      ballMaterial.emissiveIntensity = Math.max(ballMaterial.emissiveIntensity, THREE.MathUtils.lerp(0.42, 2.85, scoreHoldAmount));
+    }
     const squash = this.ballSquash;
     this.ballMesh.scale.set(1 + squash * 0.3, 1 + squash * 0.24, 1 + paceAmount * 0.12 - squash * 0.2);
+    this.scoreHoldOverlay.visible = scoreHoldAmount > 0;
+    this.scoreHoldOverlay.material.opacity = THREE.MathUtils.lerp(0, 0.84, scoreHoldAmount);
+    this.scoreHoldOverlay.scale.setScalar(1.035 + squash * 0.12);
 
     this.trailMaterial.opacity = THREE.MathUtils.lerp(0.24, 0.58, Math.max(paceAmount, nearAmount * 0.52));
     this.trailRibbonMaterial.opacity = THREE.MathUtils.lerp(0.025, 0.095, Math.max(paceAmount, spinAmount, nearAmount * 0.44));

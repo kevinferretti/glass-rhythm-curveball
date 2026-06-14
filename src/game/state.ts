@@ -61,13 +61,19 @@ export type BallSnapshot = {
   spinAge: number;
 };
 
+export type ScoreImpact = {
+  x: number;
+  y: number;
+  z: number;
+};
+
 export type SimulationEvent =
   | { type: "trailCleared" }
   | { type: "ballReset"; server: ServerDirection; ball: BallSnapshot }
   | { type: "serve"; player: PlayerIndex; direction: ServerDirection; ball: BallSnapshot }
   | { type: "wallBounce"; axis: "x" | "y"; x: number; y: number; z: number }
   | { type: "paddleHit"; player: PlayerIndex; direction: ServerDirection; ball: BallSnapshot }
-  | { type: "score"; scorer: PlayerIndex; playerScore: number; botScore: number }
+  | { type: "score"; scorer: PlayerIndex; playerScore: number; botScore: number; impact: ScoreImpact }
   | { type: "matchEnd"; winner: PlayerIndex; reason?: "score" | "forfeit" };
 
 export function createPaddleState(z: number): PaddleState {

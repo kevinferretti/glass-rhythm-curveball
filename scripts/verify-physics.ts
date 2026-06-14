@@ -109,6 +109,22 @@ function verifyPaddleHitPositionAddsAimLaunch() {
   assert(simulation.ball.vel.z > physics.minForwardSpeed, `off-center hit should still reverse forward: ${JSON.stringify(simulation.ball.vel)}`);
 }
 
+function verifyScoreEventCarriesBackWallImpact() {
+  const simulation = new GameSimulation();
+  simulation.state.serving = false;
+  simulation.state.server = 1;
+  setVec3(simulation.ball.pos, simulation.player.pos.x + 1.35, simulation.player.pos.y + 0.24, simulation.player.z + simulation.ball.radius * 0.45);
+  setVec3(simulation.ball.vel, 1.2, -0.6, -physics.minForwardSpeed);
+
+  const events = simulation.updateFixed(fixedDt, [stillInput(), stillInput()], 8);
+  const score = events.find((event) => event.type === "score");
+  assert(score?.type === "score", `score event missing after missed paddle: ${JSON.stringify(events)}`);
+  assert(score.scorer === 1, `near-wall miss should score for player 1: ${JSON.stringify(score)}`);
+  assert(approxEqual(score.impact.z, -arena.wallZ + simulation.ball.radius), `score impact should land on near goal wall: ${JSON.stringify(score.impact)}`);
+  assert(Math.abs(score.impact.x) <= arena.width / 2 - simulation.ball.radius, `score impact x escaped ball bounds: ${JSON.stringify(score.impact)}`);
+  assert(Math.abs(score.impact.y) <= arena.height / 2 - simulation.ball.radius, `score impact y escaped ball bounds: ${JSON.stringify(score.impact)}`);
+}
+
 function verifyLateBreakingSpin() {
   const simulation = new GameSimulation();
   simulation.resetBall();
@@ -168,6 +184,7 @@ verifyServeSpinBreaksOppositeRecentSwipe();
 verifyGentleSwipeBuysReadableCurve();
 verifyRallySpinBreaksOppositeRecentSwipe();
 verifyPaddleHitPositionAddsAimLaunch();
+verifyScoreEventCarriesBackWallImpact();
 verifyLateBreakingSpin();
 verifyMatchRules();
 verifyPredictionIsDeterministicAndBounded();

@@ -266,10 +266,25 @@ async function verifyViewport(name, viewport) {
   }
 
   const dz = Math.abs(after.ball[2] - before.ball[2]);
-  const ballTravel = (after.timing?.ballTravel ?? 0) - (before.timing?.ballTravel ?? 0);
+  const beforeTravelTotal = before.timing?.ballTravel ?? 0;
+  const afterTravelTotal = after.timing?.ballTravel ?? 0;
+  const ballTravel = afterTravelTotal >= beforeTravelTotal ? afterTravelTotal - beforeTravelTotal : afterTravelTotal;
+  const travelBeforeReset = afterTravelTotal < beforeTravelTotal ? beforeTravelTotal : 0;
+  const verifiedBallTravel = Math.max(ballTravel, travelBeforeReset);
   const minExpectedBallTravel = 3.5;
-  if (after.serving || ballTravel < minExpectedBallTravel) {
-    throw new Error(`${name} interaction verification failed: ${JSON.stringify({ before, after, dz, ballTravel, minExpectedBallTravel })}`);
+  const resetAfterVisibleMovement = after.serving && travelBeforeReset >= minExpectedBallTravel;
+  if ((!resetAfterVisibleMovement && after.serving) || verifiedBallTravel < minExpectedBallTravel) {
+    throw new Error(
+      `${name} interaction verification failed: ${JSON.stringify({
+        before,
+        after,
+        dz,
+        ballTravel,
+        travelBeforeReset,
+        verifiedBallTravel,
+        minExpectedBallTravel,
+      })}`,
+    );
   }
   if (after.view.pixelRatio > after.view.pixelRatioCap + 0.01) {
     throw new Error(`${name} adaptive quality exceeded its pixel ratio cap: ${JSON.stringify(after.view)}`);
@@ -334,7 +349,7 @@ async function verifyViewport(name, viewport) {
 
   return {
     ...stats,
-    ballTravel,
+    ballTravel: verifiedBallTravel,
     ballTravelZ: dz,
     nearGoalScreen: after.screen.nearGoal,
     topPaddleY: topReach.player[1],

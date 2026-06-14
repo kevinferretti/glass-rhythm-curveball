@@ -230,7 +230,7 @@ export class GameSimulation {
     setVec3(this.ball.pos, server.pos.x, server.pos.y, this.getServeBallZ());
   }
 
-  private scorePoint(playerWon: boolean, events: SimulationEvent[]) {
+  private scorePoint(playerWon: boolean, events: SimulationEvent[], impact: { x: number; y: number; z: number }) {
     if (playerWon) {
       this.state.playerScore += 1;
       this.state.lastScorer = "YOU SCORED";
@@ -242,7 +242,7 @@ export class GameSimulation {
     }
 
     const scorer: PlayerIndex = playerWon ? 0 : 1;
-    events.push({ type: "score", scorer, playerScore: this.state.playerScore, botScore: this.state.botScore });
+    events.push({ type: "score", scorer, playerScore: this.state.playerScore, botScore: this.state.botScore, impact });
 
     const winner = matchWinner(this.state.playerScore, this.state.botScore);
     if (winner !== undefined) {
@@ -295,7 +295,7 @@ export class GameSimulation {
     const dx = this.ball.pos.x - paddle.pos.x;
     const dy = this.ball.pos.y - paddle.pos.y;
     if (Math.abs(dx) > half || Math.abs(dy) > half) {
-      this.scorePoint(outgoingDirection === -1, events);
+      this.scorePoint(outgoingDirection === -1, events, this.getScoreImpact(paddle));
       return;
     }
 
@@ -361,6 +361,18 @@ export class GameSimulation {
     const cornerSoftening = cornerFactor(contactX, contactY, physics.cornerAimSofteningStart);
     const aimScale = physics.aimStrength * contactAimScale * lerp(1, physics.cornerAimDamping, cornerSoftening);
     return vec2(contactX * aimScale, contactY * aimScale);
+  }
+
+  private getScoreImpact(paddle: PaddleState) {
+    const goalZ = paddle.z < 0 ? -arena.wallZ + this.ball.radius : arena.wallZ - this.ball.radius;
+    const travelSeconds = Math.abs(this.ball.vel.z) > 0.001 ? Math.max(0, (goalZ - this.ball.pos.z) / this.ball.vel.z) : 0;
+    const limitX = arena.width / 2 - this.ball.radius;
+    const limitY = arena.height / 2 - this.ball.radius;
+    return {
+      x: clamp(this.ball.pos.x + this.ball.vel.x * travelSeconds, -limitX, limitX),
+      y: clamp(this.ball.pos.y + this.ball.vel.y * travelSeconds, -limitY, limitY),
+      z: goalZ,
+    };
   }
 
   private updatePaddle(paddle: PaddleState, input: PlayerInput, dt: number) {

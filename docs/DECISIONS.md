@@ -82,6 +82,8 @@ Durable decision log for project design choices.
   `RhythmAudio` lives outside the game rules and reads replayable `SimulationEvent` records plus current state. This keeps Web Audio browser-policy handling, mute persistence, beat quantization, and generated synth voices out of deterministic simulation code while keeping audio cues aligned with serves, hits, bounces, scores, and match end events.
 * Emit full wall-bounce impact coordinates from physics.
   The collision helper already owns the clamped wall position, so `wallBounce` events now carry `x/y/z` instead of only depth. Rendering can place rings on the struck wall plane and audio can pan wall cues without duplicating collision inference in presentation layers.
+* Carry score impact coordinates without delaying the simulation reset.
+  Missed paddle points now emit a `score` event with the projected back-wall impact position. The one-second red ball hold is owned by `GameScene`, so local, server-routed, and P2P clients can replay the same point-lost cue without blocking serve state or adding presentation timers to deterministic gameplay state.
 * Use generated scene lighting assets for the glass pass.
   The project creates its environment/background procedurally in `GameScene` instead of adding image assets. The background should support glass reflections without reading as a smudged camera lens, so full-screen streaks, additive haze panes, and decorative side-wall guide rails are avoided in favor of structural arena frames and gameplay-driven effects.
 * Treat glow as a contact and motion accent, not the arena baseline.
