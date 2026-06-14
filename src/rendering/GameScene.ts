@@ -4,6 +4,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
+import { audioReactiveBandCount, createSilentAudioReactiveState, type AudioReactiveState } from "../audio/reactive";
 import { arena, cameraRig, paddles, physics, renderQuality } from "../config";
 import type { BallState, GameState, PaddleState, PlayerIndex, SimulationEvent } from "../game/state";
 import { lengthVec2, lengthVec3, type Vec3 } from "../game/vector";
@@ -19,6 +20,7 @@ type VisualContext = {
 
 type VisualAdjustments = {
   ballOffset?: Vec3;
+  audioReactive?: AudioReactiveState;
 };
 
 type PaddleVisual = {
@@ -36,6 +38,16 @@ type PaddleCellLight = {
   material: THREE.MeshBasicMaterial;
   timer: number;
   peakOpacity: number;
+};
+
+type ReactiveWallBar = {
+  mesh: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
+  material: THREE.MeshBasicMaterial;
+  baseColor: THREE.Color;
+  side: -1 | 1;
+  bandIndex: number;
+  phase: number;
+  value: number;
 };
 
 type SceneViewport = {
@@ -61,6 +73,12 @@ const paddleCellFlashDuration = 0.26;
 const scoreHoldDuration = 1;
 const scoreHoldFadeSeconds = 0.18;
 const scoreHoldColor = new THREE.Color("#ff1828");
+const reactiveWallInset = 0.07;
+const reactiveWallDepthPadding = 0.78;
+const reactiveWallMinHeight = 0.1;
+const reactiveWallMaxHeight = 1.36;
+const reactiveWallBottomMargin = 0.26;
+const silentAudioReactiveState = createSilentAudioReactiveState();
 
 type TrailPoint = {
   x: number;
@@ -153,11 +171,13 @@ export class GameScene {
   readonly composer: EffectComposer;
   readonly bloomPass: UnrealBloomPass;
   readonly rails = new THREE.Group();
+  readonly reactiveWallGroup = new THREE.Group();
   readonly pulses: Pulse[] = [];
 
   private readonly keyLight: THREE.PointLight;
   private readonly farLight: THREE.PointLight;
   private readonly environmentTexture: THREE.CanvasTexture;
+  private readonly reactiveWallBars: ReactiveWallBar[] = [];
   private readonly playerPaddle: PaddleVisual;
   private readonly botPaddle: PaddleVisual;
   private readonly ballMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshPhysicalMaterial>;
@@ -199,6 +219,7 @@ export class GameScene {
     this.scene.background = this.environmentTexture;
     this.scene.environment = this.environmentTexture;
     this.scene.add(this.rails);
+    this.scene.add(this.reactiveWallGroup);
 
     this.camera = new THREE.PerspectiveCamera(57, this.viewport.width / this.viewport.height, 0.1, 80);
     this.camera.lookAt(0, 0, 0);
@@ -237,6 +258,7 @@ export class GameScene {
     this.scene.add(this.farLight);
 
     this.buildArena();
+    this.buildReactiveWallBars();
     this.playerPaddle = this.makePaddle(colors.cyan, -arena.wallZ + paddles.wallInset, paddles.size);
     this.botPaddle = this.makePaddle(colors.amber, arena.wallZ - paddles.wallInset, paddles.size);
 
@@ -356,6 +378,10 @@ export class GameScene {
         y: this.scoreHoldPosition.y,
         z: this.scoreHoldPosition.z,
       },
+      reactiveWallBars: {
+        count: this.reactiveWallBars.length,
+        peak: this.reactiveWallBars.reduce((peak, bar) => Math.max(peak, bar.value), 0),
+      },
       viewport: { ...this.viewport },
     };
   }
@@ -468,6 +494,7 @@ export class GameScene {
             player: context.player,
             bot: context.bot,
           };
+    const audioReactive = adjustments.audioReactive ?? silentAudioReactiveState;
 
     this.impactHoldTimer = Math.max(0, this.impactHoldTimer - dt);
     this.scoreHoldTimer = Math.max(0, this.scoreHoldTimer - dt);
@@ -483,6 +510,7 @@ export class GameScene {
     const remotePaddle = this.getRemotePaddle(context);
     const nearAmount = this.getBallNearAmount(displayedBall, localPaddle, remotePaddle);
     this.updateReadabilityCues(nearAmount, visualContext, now);
+    this.updateReactiveWallBars(dt, audioReactive, visualContext, now);
     const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
     const ballMaterial = this.ballMesh.material;
@@ -700,6 +728,40 @@ export class GameScene {
     });
   }
 
+  private buildReactiveWallBars() {
+    const usableDepth = arena.depth - reactiveWallDepthPadding * 2;
+    const stride = usableDepth / audioReactiveBandCount;
+    const barDepth = Math.max(stride * 0.5, 0.08);
+    const barThickness = 0.032;
+
+    ([-1, 1] as const).forEach((side) => {
+      for (let i = 0; i < audioReactiveBandCount; i += 1) {
+        const baseColor = (side < 0 ? colors.cyan : colors.amber).clone();
+        const material = new THREE.MeshBasicMaterial({
+          color: baseColor,
+          transparent: true,
+          opacity: 0.018,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(barThickness, 1, barDepth), material);
+        const z = -arena.wallZ + reactiveWallDepthPadding + stride * (i + 0.5);
+        mesh.position.set(side * (arena.width / 2 - reactiveWallInset), -arena.height / 2 + reactiveWallBottomMargin + reactiveWallMinHeight / 2, z);
+        mesh.renderOrder = 2;
+        this.reactiveWallGroup.add(mesh);
+        this.reactiveWallBars.push({
+          mesh,
+          material,
+          baseColor,
+          side,
+          bandIndex: side < 0 ? i : audioReactiveBandCount - 1 - i,
+          phase: i / audioReactiveBandCount + (side < 0 ? 0 : 0.5),
+          value: 0,
+        });
+      }
+    });
+  }
+
   private buildBoundaryRails() {
     const hw = arena.width / 2;
     const hh = arena.height / 2;
@@ -830,6 +892,60 @@ export class GameScene {
       }
     }
     return lights;
+  }
+
+  private updateReactiveWallBars(dt: number, audioReactive: AudioReactiveState, context: VisualContext, now: number) {
+    const depthSpan = Math.max(arena.depth - reactiveWallDepthPadding * 2, 0.001);
+    const depthPosition = THREE.MathUtils.clamp((context.ball.pos.z + arena.wallZ - reactiveWallDepthPadding) / depthSpan, 0, 1);
+    const ballBand = depthPosition * (audioReactiveBandCount - 1);
+    const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 7.4, 0, 1);
+    const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
+    const activeScale = audioReactive.active ? 1 : 0;
+    const beatPhase = audioReactive.beatPhase;
+    const beatPulse = Math.max(0, Math.cos(beatPhase * Math.PI * 2));
+    const globalEnergy = THREE.MathUtils.clamp(
+      audioReactive.bass * 0.22 + audioReactive.kick * 0.18 + audioReactive.mid * 0.22 + audioReactive.high * 0.18 + audioReactive.shimmer * 0.16,
+      0,
+      1,
+    );
+
+    for (const bar of this.reactiveWallBars) {
+      const normalizedBand = bar.bandIndex / Math.max(audioReactiveBandCount - 1, 1);
+      const lowZone = 1 - normalizedBand;
+      const highZone = normalizedBand;
+      const ballFocus = Math.max(0, 1 - Math.abs(bar.bandIndex - ballBand) / 2.6);
+      const wave = Math.max(0, Math.sin((beatPhase + bar.phase) * Math.PI * 2));
+      const bandValue = audioReactive.bands[bar.bandIndex] ?? 0;
+      const gameplayEnergy = (paceAmount * 0.06 + spinAmount * 0.04) * ballFocus;
+      const target =
+        activeScale *
+        THREE.MathUtils.clamp(
+          0.018 +
+            audioReactive.rally * 0.09 +
+            bandValue * 0.7 +
+            audioReactive.bass * lowZone * 0.18 +
+            audioReactive.kick * lowZone * 0.2 +
+            audioReactive.shimmer * highZone * 0.2 +
+            audioReactive.impact * ballFocus * 0.24 +
+            wave * (0.026 + audioReactive.rally * 0.034) +
+            beatPulse * lowZone * 0.024 +
+            gameplayEnergy,
+          0,
+          1,
+        );
+      const response = target > bar.value ? 1 - Math.exp(-18 * dt) : 1 - Math.exp(-7.2 * dt);
+      bar.value = THREE.MathUtils.lerp(bar.value, target, response);
+
+      const eased = Math.pow(bar.value, 0.74);
+      const height = reactiveWallMinHeight + reactiveWallMaxHeight * eased;
+      bar.mesh.scale.set(1 + eased * 0.22, height, 1 + eased * 0.08);
+      bar.mesh.position.y = -arena.height / 2 + reactiveWallBottomMargin + height / 2;
+      bar.material.opacity = THREE.MathUtils.clamp(0.012 + eased * 0.25 + globalEnergy * 0.028 + audioReactive.impact * ballFocus * 0.075, 0.006, 0.34);
+      bar.material.color.copy(bar.baseColor).lerp(colors.pearl, THREE.MathUtils.clamp(eased * 0.38 + audioReactive.shimmer * 0.22, 0, 0.72));
+      bar.mesh.position.x = bar.side * (arena.width / 2 - reactiveWallInset - eased * 0.018);
+    }
+
+    this.reactiveWallGroup.rotation.z = Math.sin(now * 0.00026) * 0.0025;
   }
 
   private updatePaddleMesh(visual: PaddleVisual, paddle: PaddleState, dt: number) {

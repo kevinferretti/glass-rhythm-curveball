@@ -488,8 +488,10 @@ function frame(now: number) {
   const visualDt = Math.min(rawFrameDt, 0.1);
   onlineClient?.advancePresentation(visualDt);
   audio.update(simulation);
+  const audioReactive = audio.getReactiveState();
   view.updateVisuals(visualDt, simulation, now, {
     ballOffset: onlineClient?.getBallVisualOffset(),
+    audioReactive,
   });
   const hudOptions = onlineClient
     ? {

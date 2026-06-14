@@ -80,6 +80,8 @@ Durable decision log for project design choices.
   The dev and preview scripts bind to `0.0.0.0:5187` with `--strictPort` so the shared remote URL is predictable. If the port is unavailable, startup fails visibly instead of Vite silently moving to another port that the user cannot reach.
 * Make rhythm audio an event-stream consumer rather than a simulation dependency.
   `RhythmAudio` lives outside the game rules and reads replayable `SimulationEvent` records plus current state. This keeps Web Audio browser-policy handling, mute persistence, beat quantization, and generated synth voices out of deterministic simulation code while keeping audio cues aligned with serves, hits, bounces, scores, and match end events.
+* Drive first music-reactive visuals from scheduled synth cue energy.
+  The side-wall equalizer bars use `AudioReactiveState` published by `RhythmAudio` instead of sampling the mixed output with an `AnalyserNode`. This keeps the first pass tightly synchronized with the procedural kick/tone/noise schedulers, avoids routing Web Audio internals into rendering, and leaves external-loop analyzer support as a later addition if composed stems are introduced.
 * Emit full wall-bounce impact coordinates from physics.
   The collision helper already owns the clamped wall position, so `wallBounce` events now carry `x/y/z` instead of only depth. Rendering can place rings on the struck wall plane and audio can pan wall cues without duplicating collision inference in presentation layers.
 * Carry score impact coordinates without delaying the simulation reset.

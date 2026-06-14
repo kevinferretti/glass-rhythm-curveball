@@ -1,6 +1,7 @@
 import { arena, physics } from "../config";
 import type { BallState, GameState, SimulationEvent } from "../game/state";
 import { lengthVec2, lengthVec3 } from "../game/vector";
+import { audioReactiveBandCount, type AudioReactiveState } from "./reactive";
 
 type RhythmAudioSnapshot = {
   state: Pick<GameState, "rally" | "serving" | "winner">;
@@ -10,6 +11,20 @@ type RhythmAudioSnapshot = {
 type AudioBall = Pick<BallState, "pos" | "vel" | "spin">;
 
 type AudioContextConstructor = typeof AudioContext;
+
+type ReactiveBurst = {
+  time: number;
+  bass?: number;
+  lowMid?: number;
+  mid?: number;
+  high?: number;
+  kick?: number;
+  impact?: number;
+  shimmer?: number;
+  band?: number;
+  amount?: number;
+  spread?: number;
+};
 
 const storageKey = "glass-rhythm-curveball.audioMuted";
 const bpm = 124;
@@ -55,6 +70,17 @@ export class RhythmAudio {
   private beatIndex = 0;
   private beatAnchorTime = 0;
   private hiddenSuspended = false;
+  private reactiveLastTime = 0;
+  private reactiveBass = 0;
+  private reactiveLowMid = 0;
+  private reactiveMid = 0;
+  private reactiveHigh = 0;
+  private reactiveKick = 0;
+  private reactiveImpact = 0;
+  private reactiveShimmer = 0;
+  private reactiveRally = 0;
+  private reactiveBursts: ReactiveBurst[] = [];
+  private readonly reactiveBands = Array.from({ length: audioReactiveBandCount }, () => 0);
 
   bindToggle(button: HTMLButtonElement) {
     this.toggleButton = button;
@@ -128,6 +154,8 @@ export class RhythmAudio {
     const spinAmount = clamp(lengthVec2(snapshot.ball.spin) / physics.maxSpin, 0, 1);
     const depthAmount = clamp((snapshot.ball.pos.z + arena.wallZ) / arena.depth, 0, 1);
     const mutedByState = snapshot.state.serving || Boolean(snapshot.state.winner);
+    this.decayReactiveState(now);
+    this.reactiveRally = rallyIntensity;
 
     this.musicGain.gain.setTargetAtTime(mutedByState ? 0.038 : 0.07 + rallyIntensity * 0.055, now, 0.16);
     this.musicFilter.frequency.setTargetAtTime(520 + depthAmount * 1480 + spinAmount * 960 + paceAmount * 620, now, 0.08);
@@ -146,6 +174,31 @@ export class RhythmAudio {
       muted: this.muted,
       activated: this.activated,
       running: this.context?.state === "running" && !this.muted,
+      reactive: this.getReactiveState(),
+    };
+  }
+
+  getReactiveState(): AudioReactiveState {
+    const context = this.context;
+    if (context) {
+      this.decayReactiveState(context.currentTime);
+    }
+
+    const active = this.isAudible();
+    const bands = this.reactiveBands.map((value) => (active ? clamp(value, 0, 1) : 0));
+    return {
+      active,
+      muted: this.muted,
+      bass: active ? clamp(this.reactiveBass, 0, 1) : 0,
+      lowMid: active ? clamp(this.reactiveLowMid, 0, 1) : 0,
+      mid: active ? clamp(this.reactiveMid, 0, 1) : 0,
+      high: active ? clamp(this.reactiveHigh, 0, 1) : 0,
+      kick: active ? clamp(this.reactiveKick, 0, 1) : 0,
+      impact: active ? clamp(this.reactiveImpact, 0, 1) : 0,
+      shimmer: active ? clamp(this.reactiveShimmer, 0, 1) : 0,
+      rally: active ? clamp(this.reactiveRally, 0, 1) : 0,
+      beatPhase: context && active ? this.getBeatPhase(context.currentTime) : 0,
+      bands,
     };
   }
 
@@ -162,6 +215,9 @@ export class RhythmAudio {
   private setMuted(muted: boolean) {
     this.muted = muted;
     writeStoredMuted(muted);
+    if (muted) {
+      this.clearReactiveState();
+    }
     if (this.context) {
       this.syncMasterGain(this.context.currentTime);
     }
@@ -210,6 +266,7 @@ export class RhythmAudio {
     this.noiseBuffer = this.makeNoiseBuffer(context);
     this.beatAnchorTime = context.currentTime + 0.035;
     this.nextBeatTime = this.beatAnchorTime;
+    this.reactiveLastTime = context.currentTime;
     return context;
   }
 
@@ -317,6 +374,14 @@ export class RhythmAudio {
   private scheduleKick(time: number, velocity: number) {
     const context = this.context;
     if (!context || !this.musicGain) return;
+    this.queueReactiveBurst(time, {
+      bass: 0.66 * velocity,
+      lowMid: 0.18 * velocity,
+      kick: 0.94 * velocity,
+      band: 1,
+      amount: 0.72 * velocity,
+      spread: 2.4,
+    });
 
     const oscillator = context.createOscillator();
     const gain = context.createGain();
@@ -336,6 +401,16 @@ export class RhythmAudio {
     const context = this.context;
     const destination = this.sfxGain ?? this.musicGain;
     if (!context || !destination) return;
+    const band = this.frequencyToBand(frequency);
+    this.queueReactiveBurst(time, {
+      mid: clamp(gainValue * 5.4, 0.08, 0.72),
+      high: frequency > 860 ? clamp(gainValue * 4.4, 0.06, 0.58) : 0,
+      shimmer: frequency > 820 ? clamp(gainValue * 6.2, 0.08, 0.86) : clamp(gainValue * 2.6, 0.04, 0.32),
+      impact: clamp(gainValue * 3.2, 0.04, 0.58),
+      band,
+      amount: clamp(gainValue * 7.4, 0.16, 0.92),
+      spread: frequency > 900 ? 1.8 : 2.3,
+    });
 
     const oscillator = context.createOscillator();
     const gain = context.createGain();
@@ -368,6 +443,14 @@ export class RhythmAudio {
     const context = this.context;
     const destination = this.sfxGain ?? this.musicGain;
     if (!context || !destination || !this.noiseBuffer) return;
+    this.queueReactiveBurst(time, {
+      high: clamp(gainValue * 8.2, 0.08, 0.82),
+      shimmer: clamp(gainValue * 9.5, 0.1, 0.92),
+      impact: clamp(gainValue * 5.2, 0.04, 0.64),
+      band: this.frequencyToBand(frequency * 0.85),
+      amount: clamp(gainValue * 10, 0.12, 0.88),
+      spread: 3.1,
+    });
 
     const source = context.createBufferSource();
     const gain = context.createGain();
@@ -396,5 +479,92 @@ export class RhythmAudio {
       data[i] = (Math.random() * 2 - 1) * (1 - i / length);
     }
     return buffer;
+  }
+
+  private getBeatPhase(now: number) {
+    if (!this.beatAnchorTime) return 0;
+    const phase = ((now - this.beatAnchorTime) / beatSeconds) % 1;
+    return phase < 0 ? phase + 1 : phase;
+  }
+
+  private clearReactiveState() {
+    this.reactiveBass = 0;
+    this.reactiveLowMid = 0;
+    this.reactiveMid = 0;
+    this.reactiveHigh = 0;
+    this.reactiveKick = 0;
+    this.reactiveImpact = 0;
+    this.reactiveShimmer = 0;
+    this.reactiveRally = 0;
+    this.reactiveBursts = [];
+    this.reactiveBands.fill(0);
+  }
+
+  private decayReactiveState(now: number) {
+    const dt = Math.min(Math.max(now - this.reactiveLastTime, 0), 0.25);
+    this.reactiveLastTime = now;
+    const decay = (rate: number) => Math.exp(-rate * dt);
+
+    this.reactiveBass *= decay(4.4);
+    this.reactiveLowMid *= decay(4.9);
+    this.reactiveMid *= decay(5.8);
+    this.reactiveHigh *= decay(7.2);
+    this.reactiveKick *= decay(11.5);
+    this.reactiveImpact *= decay(8.4);
+    this.reactiveShimmer *= decay(6.2);
+    this.reactiveRally *= decay(1.4);
+
+    for (let i = 0; i < this.reactiveBands.length; i += 1) {
+      this.reactiveBands[i] *= decay(5.8 + i * 0.13);
+    }
+
+    if (this.reactiveBursts.length === 0) return;
+    const pending: ReactiveBurst[] = [];
+    for (const burst of this.reactiveBursts) {
+      if (burst.time <= now + 0.012) {
+        this.applyReactiveBurst(burst);
+      } else {
+        pending.push(burst);
+      }
+    }
+    this.reactiveBursts = pending;
+  }
+
+  private queueReactiveBurst(time: number, burst: Omit<ReactiveBurst, "time">) {
+    this.reactiveBursts.push({ time, ...burst });
+    if (this.reactiveBursts.length > 96) {
+      this.reactiveBursts.splice(0, this.reactiveBursts.length - 96);
+    }
+  }
+
+  private applyReactiveBurst(burst: ReactiveBurst) {
+    this.reactiveBass = Math.max(this.reactiveBass, clamp(burst.bass ?? 0, 0, 1));
+    this.reactiveLowMid = Math.max(this.reactiveLowMid, clamp(burst.lowMid ?? 0, 0, 1));
+    this.reactiveMid = Math.max(this.reactiveMid, clamp(burst.mid ?? 0, 0, 1));
+    this.reactiveHigh = Math.max(this.reactiveHigh, clamp(burst.high ?? 0, 0, 1));
+    this.reactiveKick = Math.max(this.reactiveKick, clamp(burst.kick ?? 0, 0, 1));
+    this.reactiveImpact = Math.max(this.reactiveImpact, clamp(burst.impact ?? 0, 0, 1));
+    this.reactiveShimmer = Math.max(this.reactiveShimmer, clamp(burst.shimmer ?? 0, 0, 1));
+    if (burst.band !== undefined && burst.amount !== undefined) {
+      this.addBandEnergy(burst.band, burst.amount, burst.spread ?? 1.8);
+    }
+  }
+
+  private addBandEnergy(centerBand: number, amount: number, spread: number) {
+    const safeCenter = clamp(centerBand, 0, this.reactiveBands.length - 1);
+    const safeSpread = Math.max(spread, 0.001);
+    for (let i = 0; i < this.reactiveBands.length; i += 1) {
+      const distance = Math.abs(i - safeCenter);
+      const falloff = Math.max(0, 1 - distance / safeSpread);
+      if (falloff <= 0) continue;
+      this.reactiveBands[i] = Math.max(this.reactiveBands[i], clamp(amount * falloff, 0, 1));
+    }
+  }
+
+  private frequencyToBand(frequency: number) {
+    const minFrequency = 110;
+    const maxFrequency = 4400;
+    const normalized = clamp(Math.log2(frequency / minFrequency) / Math.log2(maxFrequency / minFrequency), 0, 1);
+    return Math.round(normalized * (audioReactiveBandCount - 1));
   }
 }
