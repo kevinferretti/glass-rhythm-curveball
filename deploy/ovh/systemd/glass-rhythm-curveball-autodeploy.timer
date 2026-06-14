@@ -1,0 +1,12 @@
+[Unit]
+Description=Poll GitLab for Glass Rhythm Curveball deploys
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+AccuracySec=5s
+Persistent=true
+Unit=glass-rhythm-curveball-autodeploy.service
+
+[Install]
+WantedBy=timers.target

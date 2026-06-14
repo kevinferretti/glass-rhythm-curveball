@@ -137,3 +137,4 @@ Durable project knowledge for future contributors and agents.
   * `glass-rhythm-curveball-web` is a Caddy static container serving the Vite build on port 80.
   * `glass-rhythm-curveball-server` is the Node/WebSocket room server on port 8787, with `ALLOWED_ORIGINS=https://curveball.demos.kevinferretti.com` and persisted match/audit artifacts under `/opt/glass-rhythm-curveball/shared/artifacts`.
   * The route source of truth lives in the sibling `ovh-edge-proxy` repository; `/healthz` and `/multiplayer` proxy to the server service, while all other paths proxy to the web service.
+  * The OVH host auto-deploys pushed `origin/main` commits through `glass-rhythm-curveball-autodeploy.timer`. The timer runs as `codex`, maintains a clean source checkout at `/opt/glass-rhythm-curveball/source`, invokes `scripts/deploy-ovh.sh`, smoke-tests the public app/WebSocket route, and records the deployed SHA under `/opt/glass-rhythm-curveball/shared/auto-deploy`.

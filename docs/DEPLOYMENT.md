@@ -37,6 +37,33 @@ curveball.demos.kevinferretti.com /multiplayer  -> glass-rhythm-curveball-server
 curveball.demos.kevinferretti.com /*            -> glass-rhythm-curveball-web:80
 ```
 
+## OVH Auto Deploy
+
+The OVH host runs a systemd timer that polls GitLab `origin/main` every 30 seconds and deploys new commits. The timer uses a managed clean checkout at `/opt/glass-rhythm-curveball/source`, so uncommitted work in the Codex workspace does not get deployed or block pushed commits.
+
+Install or refresh the host units with:
+
+```bash
+sudo cp deploy/ovh/systemd/glass-rhythm-curveball-autodeploy.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now glass-rhythm-curveball-autodeploy.timer
+```
+
+Run an immediate deploy check with:
+
+```bash
+sudo systemctl start glass-rhythm-curveball-autodeploy.service
+```
+
+Inspect deploy status with:
+
+```bash
+systemctl list-timers glass-rhythm-curveball-autodeploy.timer --no-pager
+journalctl -u glass-rhythm-curveball-autodeploy.service -n 120 --no-pager
+```
+
+Each successful deploy runs `scripts/deploy-ovh.sh`, then verifies the public app, `/healthz`, and `/multiplayer` with `npm run smoke:public` before recording the deployed commit in `/opt/glass-rhythm-curveball/shared/auto-deploy/deployed-sha`.
+
 ## Environment
 
 Server:
