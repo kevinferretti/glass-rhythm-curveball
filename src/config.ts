@@ -7,8 +7,8 @@ const deterministicBotPaddleResponse = Object.freeze({
 });
 
 export const arena = {
-  width: 10,
-  height: 10,
+  width: 7,
+  height: 7,
   depth: 15,
   wallZ: 7.5,
 };

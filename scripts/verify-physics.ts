@@ -130,14 +130,18 @@ function verifyLateBreakingSpin() {
   simulation.updateFixed(fixedDt, [{ ...stillInput(), actionPressed: true }, stillInput()], 0);
   assert(simulation.ball.lateSpin.x < -physics.maxLateSpin * 0.92, `fast serve did not buy opposite-breaking late spin: ${JSON.stringify(simulation.ball.lateSpin)}`);
 
-  for (let tick = 1; tick < Math.round((physics.lateCurveDelay * 0.75) / fixedDt); tick += 1) {
+  let tick = 1;
+  for (; tick < Math.round((physics.lateCurveDelay * 0.75) / fixedDt); tick += 1) {
     simulation.updateFixed(fixedDt, [stillInput(), stillInput()], tick);
   }
   const beforeLateSnapVelX = simulation.ball.vel.x;
-  for (let tick = 60; tick < 60 + Math.round(physics.lateCurveWindow / fixedDt); tick += 1) {
-    simulation.updateFixed(fixedDt, [stillInput(), stillInput()], tick);
+  let minVelXBeforeWall = beforeLateSnapVelX;
+  for (let lateTick = 0; lateTick < Math.round(physics.lateCurveWindow / fixedDt); lateTick += 1, tick += 1) {
+    const events = simulation.updateFixed(fixedDt, [stillInput(), stillInput()], tick);
+    if (events.some((event) => event.type === "wallBounce")) break;
+    minVelXBeforeWall = Math.min(minVelXBeforeWall, simulation.ball.vel.x);
   }
-  assert(simulation.ball.vel.x < beforeLateSnapVelX - 0.08, `late spin did not add an opposite-breaking delayed transverse snap: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(minVelXBeforeWall < beforeLateSnapVelX - 0.08, `late spin did not add an opposite-breaking delayed transverse snap before wall reflection: ${JSON.stringify(simulation.ball.vel)}`);
 }
 
 function verifyMatchRules() {
