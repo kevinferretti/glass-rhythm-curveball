@@ -1,0 +1,128 @@
+stages:
+  - verify
+  - deploy
+
+variables:
+  OVH_CD_ENABLED:
+    value: "true"
+    description: "Set to false to disable OVH auto-deploy from main."
+  OVH_SSH_HOST:
+    value: "100.78.38.82"
+    description: "OVH deploy host reachable from the GitLab runner."
+  OVH_SSH_USER:
+    value: "codex"
+    description: "OVH deploy SSH user."
+  OVH_SSH_PORT:
+    value: "22"
+    description: "OVH deploy SSH port."
+  OVH_APP_URL:
+    value: "https://curveball.demos.kevinferretti.com/"
+    description: "Public app URL used for deployment smoke checks."
+  CURVEBALL_DEPLOY_REPO:
+    value: "/opt/glass-rhythm-curveball/source"
+    description: "Managed source checkout on the OVH host."
+  CURVEBALL_REPO_URL:
+    value: "git@labs.gauntletai.com:kevinferretti/glass-rhythm-curveball.git"
+    description: "SSH clone URL for the managed OVH source checkout."
+
+verify:
+  stage: verify
+  image: node:22-bookworm
+  tags:
+    - shipshape-audit
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: on_success
+    - when: never
+  script:
+    - npm ci
+    - npm run build
+    - npm run verify:simulation
+    - npm run verify:physics
+    - npm run verify:progression
+    - npm run verify:balance
+
+deploy:ovh:
+  stage: deploy
+  image: alpine:3.20
+  tags:
+    - shipshape-audit
+  needs:
+    - verify
+  resource_group: curveball-ovh-production
+  environment:
+    name: production
+    url: $OVH_APP_URL
+  rules:
+    - if: '$OVH_CD_ENABLED == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: on_success
+    - when: never
+  before_script:
+    - apk add --no-cache bash git openssh-client
+    - test -n "${OVH_SSH_PRIVATE_KEY_B64:-}${OVH_SSH_PRIVATE_KEY:-}"
+    - test -n "$OVH_SSH_HOST"
+    - test -n "$OVH_SSH_USER"
+    - test -n "$OVH_SSH_PORT"
+    - test -n "$CURVEBALL_DEPLOY_REPO"
+    - test -n "$CURVEBALL_REPO_URL"
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - |
+      if [ -n "${OVH_SSH_PRIVATE_KEY_B64:-}" ]; then
+        printf '%s' "$OVH_SSH_PRIVATE_KEY_B64" | base64 -d > ~/.ssh/ovh_deploy_key
+      elif [ -f "$OVH_SSH_PRIVATE_KEY" ]; then
+        cp "$OVH_SSH_PRIVATE_KEY" ~/.ssh/ovh_deploy_key
+      else
+        printf '%s\n' "$OVH_SSH_PRIVATE_KEY" > ~/.ssh/ovh_deploy_key
+      fi
+    - chmod 600 ~/.ssh/ovh_deploy_key
+    - |
+      if [ -n "${OVH_SSH_KNOWN_HOSTS:-}" ]; then
+        printf '%s\n' "$OVH_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      else
+        ssh-keyscan -p "$OVH_SSH_PORT" "$OVH_SSH_HOST" > ~/.ssh/known_hosts
+      fi
+    - chmod 644 ~/.ssh/known_hosts
+    - |
+      cat > ~/.ssh/config <<EOF
+      Host ovh-deploy
+        HostName $OVH_SSH_HOST
+        User $OVH_SSH_USER
+        Port $OVH_SSH_PORT
+        IdentityFile ~/.ssh/ovh_deploy_key
+        IdentitiesOnly yes
+        StrictHostKeyChecking yes
+      EOF
+    - ssh ovh-deploy "docker compose version"
+  script:
+    - |
+      ssh ovh-deploy \
+        "CURVEBALL_DEPLOY_REPO='$CURVEBALL_DEPLOY_REPO' CURVEBALL_REPO_URL='$CURVEBALL_REPO_URL' CI_COMMIT_BRANCH='$CI_COMMIT_BRANCH' CI_COMMIT_SHA='$CI_COMMIT_SHA' bash -se" <<'REMOTE'
+      set -euo pipefail
+
+      repo_dir="${CURVEBALL_DEPLOY_REPO:?}"
+      repo_url="${CURVEBALL_REPO_URL:?}"
+      branch="${CI_COMMIT_BRANCH:?}"
+      target_sha="${CI_COMMIT_SHA:?}"
+
+      if [ ! -d "$repo_dir/.git" ]; then
+        mkdir -p "$(dirname "$repo_dir")"
+        git clone --branch "$branch" "$repo_url" "$repo_dir"
+      fi
+
+      cd "$repo_dir"
+      git fetch origin "$branch"
+      git checkout "$branch"
+      current_sha="$(git rev-parse HEAD)"
+      if [ "$current_sha" != "$target_sha" ]; then
+        if git merge-base --is-ancestor "$target_sha" "$current_sha"; then
+          echo "Target $target_sha is already superseded by checkout $current_sha; skipping older pipeline."
+          exit 0
+        fi
+        git merge --ff-only "$target_sha"
+      fi
+
+      TARGET_SHA="$target_sha" bash scripts/auto-deploy-ovh.sh
+      REMOTE

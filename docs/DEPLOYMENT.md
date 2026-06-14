@@ -39,7 +39,16 @@ curveball.demos.kevinferretti.com /*            -> glass-rhythm-curveball-web:80
 
 ## OVH Auto Deploy
 
-The OVH host runs a systemd timer that polls GitLab `origin/main` every 30 seconds and deploys new commits. The timer uses a managed clean checkout at `/opt/glass-rhythm-curveball/source`, so uncommitted work in the Codex workspace does not get deployed or block pushed commits.
+GitLab CI deploys pushes to `main` through the `deploy:ovh` job in `.gitlab-ci.yml`. The job runs after the verify stage, SSHes to the OVH host as `codex`, updates the managed source checkout at `/opt/glass-rhythm-curveball/source` to the tested commit, runs `scripts/auto-deploy-ovh.sh`, and smoke-tests the public app/WebSocket route before the deploy succeeds.
+
+The required protected GitLab CI variables are:
+
+- `OVH_SSH_PRIVATE_KEY_B64`: masked variable containing the base64-encoded dedicated deploy SSH private key.
+- `OVH_SSH_HOST`: defaults to `100.78.38.82`.
+- `OVH_SSH_USER`: defaults to `codex`.
+- `OVH_SSH_PORT`: defaults to `22`.
+
+The OVH host also has a systemd timer that can poll GitLab `origin/main` every 30 seconds as a fallback. The timer uses the same managed clean checkout at `/opt/glass-rhythm-curveball/source`, so uncommitted work in the Codex workspace does not get deployed or block pushed commits.
 
 Install or refresh the host units with:
 

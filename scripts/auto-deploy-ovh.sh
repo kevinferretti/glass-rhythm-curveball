@@ -8,6 +8,7 @@ STATE_FILE="$STATE_DIR/deployed-sha"
 LOCK_FILE="$STATE_DIR/deploy.lock"
 BRANCH="${BRANCH:-main}"
 REPO_URL="${REPO_URL:-}"
+TARGET_SHA="${TARGET_SHA:-}"
 
 APP_URL="${APP_URL:-https://curveball.demos.kevinferretti.com/}"
 HEALTH_URL="${HEALTH_URL:-https://curveball.demos.kevinferretti.com/healthz}"
@@ -70,7 +71,24 @@ log "Fetching origin/$BRANCH."
 git fetch origin "$BRANCH"
 
 before_sha="$(git rev-parse HEAD)"
-git merge --ff-only "origin/$BRANCH"
+target_ref="origin/$BRANCH"
+if [ -n "$TARGET_SHA" ]; then
+  if ! git cat-file -e "$TARGET_SHA^{commit}" 2>/dev/null; then
+    echo "TARGET_SHA is not a fetched commit: $TARGET_SHA" >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor "$TARGET_SHA" "origin/$BRANCH"; then
+    echo "TARGET_SHA is not contained in origin/$BRANCH: $TARGET_SHA" >&2
+    exit 1
+  fi
+  if git merge-base --is-ancestor "$TARGET_SHA" "$before_sha" && [ "$TARGET_SHA" != "$before_sha" ]; then
+    log "Target ${TARGET_SHA:0:12} is already superseded by checkout ${before_sha:0:12}; skipping."
+    exit 0
+  fi
+  target_ref="$TARGET_SHA"
+fi
+
+git merge --ff-only "$target_ref"
 target_sha="$(git rev-parse HEAD)"
 deployed_sha="$(cat "$STATE_FILE" 2>/dev/null || true)"
 
