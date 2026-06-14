@@ -59,7 +59,7 @@ Durable decision log for project design choices.
 * Tighten the default paddle hit window through shared config.
   Paddle size now lives at `1.72` arena units for both simulation and rendering, down from the earlier oversized face. This makes hits require more precise placement without forking visual size from the real collision box.
 * Narrow the tunnel cross-section for more wall-bounce play.
-  The shared arena cross-section now uses `7 x 7` over the existing `15` unit depth instead of the earlier `10 x 10`. This makes swipe-derived curve reach side/top/bottom walls sooner and creates more visible wall-bounce rallies while preserving the no paddle-face-aim launch model.
+  The shared arena cross-section now uses `5 x 5` over the existing `15` unit depth instead of the earlier `10 x 10`. This makes swipe-derived curve reach side/top/bottom walls sooner and creates more visible wall-bounce rallies while preserving the no paddle-face-aim launch model.
 * Keep opponent interpolation delay bounded by sample cadence and measured jitter.
   The online client computes opponent delay from the 30 Hz paddle sample cadence, estimated one-way latency, RTT jitter, and paddle-sample jitter. Low-latency paths clamp near two samples, nominal VPS-like conditions stay under 100 ms, and noisy paths cap at 150 ms so remote paddles do not trail excessively while still preserving enough buffer to hide ordinary sample jitter.
 * Keep ball correction blending short and snap miss-sized divergence.
