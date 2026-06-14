@@ -13,6 +13,11 @@ Durable project knowledge for future contributors and agents.
   * `src/ui/` owns DOM HUD presentation.
   * `src/debug/` owns the browser debug snapshot consumed by Playwright render verification.
   * `server/` owns the authoritative WebSocket room server.
+* The HUD is laid out outside the active render surface instead of overlaying the arena:
+  * `#app` reserves a DOM region for the score/telemetry/online/audio controls and places `#game` in the remaining playfield region; short landscape viewports use a left-side HUD rail so the arena keeps usable height.
+  * `GameScene` measures the canvas bounding rect and uses that viewport for renderer sizing, camera aspect, debug screen projection, and adaptive pixel-ratio caps.
+  * `PointerController` normalizes pointer coordinates against the canvas viewport and ignores pointer starts outside it, so HUD clicks do not serve or move the paddle.
+  * `window.__curveballDebug.snapshot().view.viewport` is the canvas viewport in browser coordinates, while `screen.viewport` still records the full CSS window size for visual QA context.
 * The simulation is now headless and render-agnostic:
   * `src/game/state.ts` defines plain-data paddle, ball, game state, input, and simulation event types.
   * `src/game/vector.ts` provides the small vector math needed by the sim without importing Three.js.

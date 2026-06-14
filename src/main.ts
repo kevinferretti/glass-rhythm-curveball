@@ -83,7 +83,7 @@ function dispatchSimulationEvents(events: readonly SimulationEvent[]) {
 
 dispatchSimulationEvents(simulation.resetBall());
 
-const pointer = new PointerController(view.camera);
+const pointer = new PointerController(view.camera, () => view.getViewportRect());
 pointer.start();
 
 function resumeAudioFromGesture() {
@@ -253,10 +253,13 @@ onlineClient?.connect();
 const networkDebugOverlay = shouldShowNetworkDebugOverlay(window.location) ? new NetworkDebugOverlay() : undefined;
 
 function resize() {
-  view.resize(window.innerWidth, window.innerHeight);
+  view.resize();
 }
 
 window.addEventListener("resize", resize);
+const canvasResizeObserver = new ResizeObserver(resize);
+canvasResizeObserver.observe(dom.canvas);
+resize();
 installCurveballDebug(
   simulation,
   view,

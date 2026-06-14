@@ -171,10 +171,10 @@ function framingProfile(viewport) {
 
 function assertBoundsInsideViewport(name, label, bounds, viewport, margin = 1) {
   const inside =
-    bounds.left >= -margin &&
-    bounds.top >= -margin &&
-    bounds.right <= viewport.width + margin &&
-    bounds.bottom <= viewport.height + margin;
+    bounds.left >= viewport.left - margin &&
+    bounds.top >= viewport.top - margin &&
+    bounds.right <= viewport.left + viewport.width + margin &&
+    bounds.bottom <= viewport.top + viewport.height + margin;
 
   if (!inside) {
     throw new Error(`${name} ${label} browser-space bounds failed: ${JSON.stringify({ bounds, viewport, margin })}`);
@@ -210,6 +210,22 @@ function assertProjectedFraming(name, snapshot, viewport) {
   }
 }
 
+function canvasViewport(snapshot, browserViewport) {
+  return snapshot.view?.viewport ?? {
+    left: 0,
+    top: 0,
+    width: browserViewport.width,
+    height: browserViewport.height,
+  };
+}
+
+function viewportPoint(viewport, xRatio, yRatio) {
+  return {
+    x: viewport.left + viewport.width * xRatio,
+    y: viewport.top + viewport.height * yRatio,
+  };
+}
+
 async function verifyViewport(name, viewport) {
   const page = await browser.newPage({ viewport });
   const targetUrl = new URL(url);
@@ -223,7 +239,9 @@ async function verifyViewport(name, viewport) {
     throw new Error(`${name} pre-serve ball depth failed: ${JSON.stringify({ initial, serveDepthError })}`);
   }
 
-  await page.mouse.move(viewport.width * 0.55, viewport.height * 0.48);
+  const initialCanvasViewport = canvasViewport(initial, viewport);
+  const servePoint = viewportPoint(initialCanvasViewport, 0.55, 0.48);
+  await page.mouse.move(servePoint.x, servePoint.y);
   await page.mouse.down();
   await page.mouse.up();
   const before = await page.evaluate(() => window.__curveballDebug.snapshot());
@@ -262,12 +280,14 @@ async function verifyViewport(name, viewport) {
   if (viewport.width < 700 && after.view.pixelRatioCap > 1.51) {
     throw new Error(`${name} mobile pixel ratio cap should stay near 1.5: ${JSON.stringify(after.view)}`);
   }
-  assertProjectedFraming(name, after, viewport);
+  const afterCanvasViewport = canvasViewport(after, viewport);
+  assertProjectedFraming(name, after, afterCanvasViewport);
 
-  await page.mouse.move(viewport.width * 0.5, 4);
+  await page.mouse.move(afterCanvasViewport.left + afterCanvasViewport.width * 0.5, afterCanvasViewport.top + 4, { steps: 5 });
   await page.waitForTimeout(800);
   const topReach = await page.evaluate(() => window.__curveballDebug.snapshot());
-  await page.mouse.move(viewport.width * 0.5, viewport.height - 4);
+  const topCanvasViewport = canvasViewport(topReach, viewport);
+  await page.mouse.move(topCanvasViewport.left + topCanvasViewport.width * 0.5, topCanvasViewport.top + topCanvasViewport.height - 4, { steps: 5 });
   await page.waitForTimeout(800);
   const bottomReach = await page.evaluate(() => window.__curveballDebug.snapshot());
   const [, yLimit] = topReach.paddleLimit;
@@ -285,10 +305,12 @@ async function verifyViewport(name, viewport) {
     );
   }
 
-  await page.mouse.move(4, viewport.height * 0.5);
+  const bottomCanvasViewport = canvasViewport(bottomReach, viewport);
+  await page.mouse.move(bottomCanvasViewport.left + 4, bottomCanvasViewport.top + bottomCanvasViewport.height * 0.5, { steps: 5 });
   await page.waitForTimeout(800);
   const leftReach = await page.evaluate(() => window.__curveballDebug.snapshot());
-  await page.mouse.move(viewport.width - 4, viewport.height * 0.5);
+  const leftCanvasViewport = canvasViewport(leftReach, viewport);
+  await page.mouse.move(leftCanvasViewport.left + leftCanvasViewport.width - 4, leftCanvasViewport.top + leftCanvasViewport.height * 0.5, { steps: 5 });
   await page.waitForTimeout(800);
   const rightReach = await page.evaluate(() => window.__curveballDebug.snapshot());
   const [xLimit] = leftReach.paddleLimit;

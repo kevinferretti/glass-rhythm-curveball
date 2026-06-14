@@ -98,6 +98,8 @@ Durable decision log for project design choices.
   The browser loop no longer clamps every slow frame to 0.05s because that made low frame rates play in slow motion. It now accepts up to 1.5s of elapsed time per frame, processes up to 180 fixed steps, reports dropped overload time in debug state, and preserves a small residual rather than letting the accumulator grow without bound.
 * Treat hidden pages as a pause boundary instead of a catch-up backlog.
   Browser throttling can produce stale pointer input and large frame deltas after tab restore. The main loop now clears accumulated time while hidden, cancels active pointer gestures, and resets the previous timestamp on resume so hidden-page time is not replayed as gameplay.
+* Keep persistent HUD controls outside the active arena view.
+  The score, telemetry, online menu, and audio controls now reserve DOM space instead of drawing over the WebGL canvas. Normal portrait/desktop layouts use a top HUD shelf; short landscape layouts use a side rail. Renderer sizing, pointer mapping, debug projection, and render verification all use the measured canvas viewport so gameplay framing and input remain consistent with the visible playfield.
 * Verify render motion with cumulative path distance instead of net depth delta.
   Net z movement can be small after a bounce even when the ball traveled at full speed. The render probe now reads cumulative ball travel from the debug snapshot and requires meaningful path distance, which catches slow-motion artifacts without failing legitimate bounce timing.
 * Keep camera framing config immutable and derive runtime camera state in `GameScene`.

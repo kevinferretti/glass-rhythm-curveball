@@ -4,6 +4,13 @@ import { arena, paddles } from "../config";
 import type { PlayerInput } from "../game/state";
 import { type Vec2, vec2 } from "../game/vector";
 
+type PointerViewport = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
 export class PointerController {
   private readonly ndc = new THREE.Vector2(0, 0);
   private readonly raycaster = new THREE.Raycaster();
@@ -16,6 +23,12 @@ export class PointerController {
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
+    private readonly viewportProvider: () => PointerViewport = () => ({
+      left: 0,
+      top: 0,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }),
     private readonly targetWindow: Window = window,
   ) {}
 
@@ -68,13 +81,13 @@ export class PointerController {
 
   private readonly handlePointerMove = (event: PointerEvent) => {
     if (this.activeTouchPointerId !== undefined && event.pointerId !== this.activeTouchPointerId) return;
+    if (!this.pointerToGoalWall(event.clientX, event.clientY)) return;
     this.activeState = true;
-    this.pointerToGoalWall(event.clientX, event.clientY);
   };
 
   private readonly handlePointerDown = (event: PointerEvent) => {
+    if (!this.pointerToGoalWall(event.clientX, event.clientY)) return;
     this.activeState = true;
-    this.pointerToGoalWall(event.clientX, event.clientY);
     if (event.pointerType === "touch") {
       this.activeTouchPointerId = event.pointerId;
       return;
@@ -86,8 +99,11 @@ export class PointerController {
   private readonly handlePointerUp = (event: PointerEvent) => {
     if (event.pointerType !== "touch") return;
     if (this.activeTouchPointerId !== undefined && event.pointerId !== this.activeTouchPointerId) return;
+    if (!this.pointerToGoalWall(event.clientX, event.clientY)) {
+      this.cancelActiveGesture();
+      return;
+    }
     this.activeState = true;
-    this.pointerToGoalWall(event.clientX, event.clientY);
     this.actionQueued = true;
     this.activeTouchPointerId = undefined;
   };
@@ -99,14 +115,22 @@ export class PointerController {
   };
 
   private pointerToGoalWall(clientX: number, clientY: number) {
-    this.ndc.x = (clientX / this.targetWindow.innerWidth) * 2 - 1;
-    this.ndc.y = -(clientY / this.targetWindow.innerHeight) * 2 + 1;
+    const viewport = this.viewportProvider();
+    if (viewport.width <= 0 || viewport.height <= 0) return false;
+    if (clientX < viewport.left || clientX > viewport.left + viewport.width || clientY < viewport.top || clientY > viewport.top + viewport.height) {
+      return false;
+    }
+
+    this.ndc.x = ((clientX - viewport.left) / viewport.width) * 2 - 1;
+    this.ndc.y = -((clientY - viewport.top) / viewport.height) * 2 + 1;
     this.raycaster.setFromCamera(this.ndc, this.camera);
     if (this.raycaster.ray.intersectPlane(this.goalPlane, this.intersection)) {
       const limitX = arena.width / 2 - paddles.size / 2 - 0.08;
       const limitY = arena.height / 2 - paddles.size / 2 - 0.08;
       this.target.x = THREE.MathUtils.clamp(this.intersection.x, -limitX, limitX);
       this.target.y = THREE.MathUtils.clamp(this.intersection.y, -limitY, limitY);
+      return true;
     }
+    return false;
   }
 }

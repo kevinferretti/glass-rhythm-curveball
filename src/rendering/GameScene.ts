@@ -38,6 +38,13 @@ type PaddleCellLight = {
   peakOpacity: number;
 };
 
+type SceneViewport = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
 const maxTrailPoints = 38;
 const trailPositionComponents = maxTrailPoints * 3;
 const fogDensity = 0.022;
@@ -184,15 +191,17 @@ export class GameScene {
   private ballSquash = 0;
   private scoreFlash = 0;
   private localPlayer: PlayerIndex = 0;
+  private viewport: SceneViewport;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.viewport = this.measureViewport();
     this.scene.fog = new THREE.FogExp2("#061014", fogDensity);
     this.environmentTexture = makeEnvironmentTexture();
     this.scene.background = this.environmentTexture;
     this.scene.environment = this.environmentTexture;
     this.scene.add(this.rails);
 
-    this.camera = new THREE.PerspectiveCamera(57, window.innerWidth / window.innerHeight, 0.1, 80);
+    this.camera = new THREE.PerspectiveCamera(57, this.viewport.width / this.viewport.height, 0.1, 80);
     this.camera.lookAt(0, 0, 0);
     this.cameraHomeZ = this.getFramedCameraZ();
     this.camera.position.set(0, 0, this.cameraHomeZ);
@@ -203,17 +212,17 @@ export class GameScene {
       powerPreference: "high-performance",
       preserveDrawingBuffer: new URLSearchParams(window.location.search).has("verify"),
     });
-    this.pixelRatioCap = this.getPixelRatioCap(window.innerWidth, window.innerHeight);
+    this.pixelRatioCap = this.getPixelRatioCap(this.viewport.width, this.viewport.height);
     this.currentPixelRatio = this.pixelRatioCap;
     this.renderer.setPixelRatio(this.currentPixelRatio);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(this.viewport.width, this.viewport.height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.03;
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), bloomBaseStrength, bloomRadius, bloomThreshold);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(this.viewport.width, this.viewport.height), bloomBaseStrength, bloomRadius, bloomThreshold);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
@@ -302,15 +311,16 @@ export class GameScene {
     this.scene.add(this.depthFrame);
   }
 
-  resize(width: number, height: number) {
-    this.camera.aspect = width / height;
+  resize() {
+    this.viewport = this.measureViewport();
+    this.camera.aspect = this.viewport.width / this.viewport.height;
     this.camera.updateProjectionMatrix();
     this.cameraHomeZ = this.getFramedCameraZ();
-    this.pixelRatioCap = this.getPixelRatioCap(width, height);
+    this.pixelRatioCap = this.getPixelRatioCap(this.viewport.width, this.viewport.height);
     this.setPixelRatio(Math.min(this.currentPixelRatio, this.pixelRatioCap));
-    this.renderer.setSize(width, height);
-    this.composer.setSize(width, height);
-    this.bloomPass.setSize(width, height);
+    this.renderer.setSize(this.viewport.width, this.viewport.height, false);
+    this.composer.setSize(this.viewport.width, this.viewport.height);
+    this.bloomPass.setSize(this.viewport.width, this.viewport.height);
   }
 
   setLocalPlayer(player: PlayerIndex) {
@@ -327,7 +337,12 @@ export class GameScene {
       cameraHomeZ: this.cameraHomeZ,
       pixelRatio: this.currentPixelRatio,
       pixelRatioCap: this.pixelRatioCap,
+      viewport: { ...this.viewport },
     };
+  }
+
+  getViewportRect() {
+    return { ...this.viewport };
   }
 
   render() {
@@ -516,6 +531,16 @@ export class GameScene {
     this.currentPixelRatio = nextPixelRatio;
     this.renderer.setPixelRatio(nextPixelRatio);
     this.composer.setPixelRatio(nextPixelRatio);
+  }
+
+  private measureViewport(): SceneViewport {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      left: rect.left,
+      top: rect.top,
+      width: Math.max(rect.width || window.innerWidth, 1),
+      height: Math.max(rect.height || window.innerHeight, 1),
+    };
   }
 
   private updateAdaptiveQuality(dt: number) {
@@ -1009,8 +1034,8 @@ export class GameScene {
     const screenPoints = points.map((point) => {
       const projected = point.clone().project(this.camera);
       return {
-        x: (projected.x * 0.5 + 0.5) * window.innerWidth,
-        y: (-projected.y * 0.5 + 0.5) * window.innerHeight,
+        x: this.viewport.left + (projected.x * 0.5 + 0.5) * this.viewport.width,
+        y: this.viewport.top + (-projected.y * 0.5 + 0.5) * this.viewport.height,
       };
     });
     const xs = screenPoints.map((point) => point.x);
