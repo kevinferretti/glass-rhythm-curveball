@@ -8,6 +8,11 @@
 * After meaningful implementation work, update the project context docs when new durable knowledge was discovered: `docs/PROJECT_CONTEXT.md` and `docs/DECISIONS.md`.
 * No shortcuts.
 
+## Project Context
+
+* Before non-trivial implementation, debugging, visual QA, multiplayer, or architecture work, read `docs/PROJECT_CONTEXT.md` for current project-specific context.
+* Before changing established design direction or durable technical choices, also check `docs/DECISIONS.md`.
+
 ## Visual Debugging Context
 
 * Manual visual QA usually happens at `http://100.78.38.82:5187/`, the fixed Vite dev server exposed over Tailscale. Do not assume a fallback local port is what the user is seeing.
