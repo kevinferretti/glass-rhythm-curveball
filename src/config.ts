@@ -120,7 +120,7 @@ export const multiplayer = {
     largeDistance: 1.6,
     minBlendSeconds: 0.075,
     maxBlendSeconds: 0.16,
-    hardSnapDistance: 2.25,
+    hardSnapDistance: 1.85,
   },
   reconnectGraceMs: 30_000,
   reconnectBaseDelayMs: 450,

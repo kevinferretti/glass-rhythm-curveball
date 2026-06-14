@@ -79,6 +79,21 @@ function verifyRallySpinUsesRecentSwipe() {
   assert(simulation.ball.spin.y > physics.maxSpin * 0.92, `rally hit spin did not use recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
 }
 
+function verifyPaddleHitPositionDoesNotAimLaunch() {
+  const simulation = new GameSimulation();
+  simulation.state.serving = false;
+  simulation.state.server = 1;
+  setVec3(simulation.ball.pos, simulation.player.pos.x + 0.42, simulation.player.pos.y - 0.36, simulation.player.z + simulation.ball.radius * 0.45);
+  setVec3(simulation.ball.vel, 0, 0, -physics.minForwardSpeed);
+  setVec2(simulation.player.recentSwipe, 0, 0);
+
+  const events = simulation.updateFixed(fixedDt, [stillInput(), stillInput()], 4);
+  assert(events.some((event) => event.type === "paddleHit" && event.player === 0), `off-center paddleHit event missing: ${JSON.stringify(events)}`);
+  assert(approxEqual(simulation.ball.vel.x, 0), `off-center hit should not add x aim: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(approxEqual(simulation.ball.vel.y, 0), `off-center hit should not add y aim: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(simulation.ball.vel.z > physics.minForwardSpeed, `off-center hit should still reverse forward: ${JSON.stringify(simulation.ball.vel)}`);
+}
+
 function verifyLateBreakingSpin() {
   const simulation = new GameSimulation();
   simulation.resetBall();
@@ -136,6 +151,7 @@ verifyRampHelpers();
 verifyArenaBounds();
 verifyServeSpinUsesRecentSwipe();
 verifyRallySpinUsesRecentSwipe();
+verifyPaddleHitPositionDoesNotAimLaunch();
 verifyLateBreakingSpin();
 verifyMatchRules();
 verifyPredictionIsDeterministicAndBounded();
