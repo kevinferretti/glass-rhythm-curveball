@@ -1,6 +1,5 @@
 const humanPaddleResponse = Object.freeze({
-  maxSpeed: 36,
-  maxAcceleration: 840,
+  responseRate: -30 * Math.log(1 / 3),
 });
 
 const deterministicBotPaddleResponse = Object.freeze({
@@ -22,8 +21,7 @@ export const cameraRig = {
 export const paddles = {
   size: 1.72,
   wallInset: 0.08,
-  maxSpeed: humanPaddleResponse.maxSpeed,
-  maxAcceleration: humanPaddleResponse.maxAcceleration,
+  responseRate: humanPaddleResponse.responseRate,
 };
 
 export const physics = {

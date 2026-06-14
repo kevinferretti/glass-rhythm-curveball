@@ -23,16 +23,18 @@ export function clonePlayerInput(input: PlayerInput): PlayerInput {
     targetY: input.targetY,
     pointerActive: input.pointerActive,
     actionPressed: Boolean(input.actionPressed),
+    responseRate: input.responseRate,
     maxSpeed: input.maxSpeed,
     maxAcceleration: input.maxAcceleration,
   };
 }
 
-export function withOnlinePaddleLimit(input: PlayerInput): PlayerInput {
+export function withOnlinePaddleResponse(input: PlayerInput): PlayerInput {
   return {
     ...clonePlayerInput(input),
-    maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
-    maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
+    responseRate: multiplayer.onlinePracticePaddle.responseRate,
+    maxSpeed: undefined,
+    maxAcceleration: undefined,
   };
 }
 
@@ -53,8 +55,7 @@ export function consumeQueuedPlayerInput(input: QueuedPlayerInput): PlayerInput 
     targetY: input.targetY,
     pointerActive: input.pointerActive,
     actionPressed: input.actionQueued,
-    maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
-    maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
+    responseRate: multiplayer.onlinePracticePaddle.responseRate,
   };
   input.actionQueued = false;
   return tickInput;

@@ -4,7 +4,7 @@ import {
   consumeQueuedPlayerInput,
   createQueuedPlayerInput,
   queuePlayerInput,
-  withOnlinePaddleLimit,
+  withOnlinePaddleResponse,
   type QueuedPlayerInput,
 } from "./inputSanitization";
 import {
@@ -100,7 +100,7 @@ export class HostAuthoritativeP2PRoom {
   updateFixed(dt: number, localInput: PlayerInput): SimulationEvent[] {
     const events = this.options.simulation.updateFixed(
       dt,
-      [withOnlinePaddleLimit(localInput), consumeQueuedPlayerInput(this.remoteInput)],
+      [withOnlinePaddleResponse(localInput), consumeQueuedPlayerInput(this.remoteInput)],
       this.tick,
     );
     this.tick += 1;

@@ -373,10 +373,26 @@ export class GameSimulation {
     const [limitX, limitY] = this.getPaddleLimit(paddle);
     setVec2(paddle.target, clamp(input.targetX, -limitX, limitX), clamp(input.targetY, -limitY, limitY));
 
-    const maxSpeed = Math.max(input.maxSpeed ?? paddles.maxSpeed, 0);
-    const maxAcceleration = Math.max(input.maxAcceleration ?? paddles.maxAcceleration, 0);
     const diff = subVec2(vec2(), paddle.target, paddle.pos);
     const distance = lengthVec2(diff);
+
+    const responseRate = Number.isFinite(input.responseRate) ? Math.max(input.responseRate ?? 0, 0) : undefined;
+    const hasBoundedResponse = input.maxSpeed !== undefined || input.maxAcceleration !== undefined;
+    if (!hasBoundedResponse || responseRate !== undefined) {
+      const followRate = responseRate ?? paddles.responseRate;
+      if (input.pointerActive && distance > 0.0001 && followRate > 0) {
+        const follow = 1 - Math.exp(-followRate * dt);
+        paddle.pos.x += diff.x * follow;
+        paddle.pos.y += diff.y * follow;
+      }
+      this.clampPaddle(paddle);
+      setVec2(paddle.vel, (paddle.pos.x - paddle.prev.x) / Math.max(dt, 0.0001), (paddle.pos.y - paddle.prev.y) / Math.max(dt, 0.0001));
+      this.updateRecentSwipe(paddle, dt);
+      return;
+    }
+
+    const maxSpeed = Math.max(input.maxSpeed ?? 0, 0);
+    const maxAcceleration = Math.max(input.maxAcceleration ?? Number.POSITIVE_INFINITY, 0);
     const desiredVelocity = vec2();
 
     if (input.pointerActive && distance > 0.0001 && maxSpeed > 0) {

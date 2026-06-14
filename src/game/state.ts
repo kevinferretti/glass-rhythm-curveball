@@ -46,6 +46,7 @@ export type PlayerInput = {
   targetY: number;
   pointerActive: boolean;
   actionPressed?: boolean;
+  responseRate?: number;
   maxSpeed?: number;
   maxAcceleration?: number;
 };

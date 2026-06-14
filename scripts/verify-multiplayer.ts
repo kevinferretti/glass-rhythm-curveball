@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import { CurveballRoomServer } from "../server/RoomServer";
 import { arena, multiplayer, paddles } from "../src/config";
 import { GameSimulation } from "../src/game/GameSimulation";
+import type { PlayerInput } from "../src/game/state";
 import {
   makeEnvelope,
   networkTickRate,
@@ -167,13 +168,15 @@ async function assertServerHardening() {
   }
 }
 
-function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
+function measurePaddleStepResponse(profile: Partial<Pick<PlayerInput, "responseRate" | "maxSpeed" | "maxAcceleration">>) {
   const simulation = new GameSimulation();
   const [targetX] = simulation.getPaddleLimit(simulation.player);
   const settleDistance = 0.05;
+  const sampleTick = Math.round(networkTickRate * 0.1);
   let firstMovementTick = 0;
   let settleTick = 0;
   let maxObservedSpeed = 0;
+  let progressAt100Ms = 0;
 
   for (let tick = 0; tick < networkTickRate; tick += 1) {
     simulation.updateFixed(
@@ -184,8 +187,7 @@ function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
           targetY: 0,
           pointerActive: true,
           actionPressed: false,
-          maxSpeed,
-          maxAcceleration,
+          ...profile,
         },
         {
           targetX: 0,
@@ -204,26 +206,35 @@ function measurePaddleStepResponse(maxSpeed: number, maxAcceleration: number) {
     if (!settleTick && Math.abs(targetX - simulation.player.pos.x) <= settleDistance) {
       settleTick = tick + 1;
     }
+    if (tick + 1 === sampleTick) {
+      progressAt100Ms = simulation.player.pos.x / targetX;
+    }
     maxObservedSpeed = Math.max(maxObservedSpeed, lengthVec2(simulation.player.vel));
   }
 
   return {
     firstMovementTick,
     settleTick,
+    progressAt100Ms,
     maxObservedSpeed,
   };
 }
 
 function assertOnlinePaddleFeelProfile() {
-  const practice = measurePaddleStepResponse(paddles.maxSpeed, paddles.maxAcceleration);
-  const online = measurePaddleStepResponse(multiplayer.onlinePracticePaddle.maxSpeed, multiplayer.onlinePracticePaddle.maxAcceleration);
-  const maxTeleportLeadTicks = Math.round(networkTickRate * 0.085);
+  const practice = measurePaddleStepResponse({ responseRate: paddles.responseRate });
+  const online = measurePaddleStepResponse({ responseRate: multiplayer.onlinePracticePaddle.responseRate });
+  const flashProgressAt100Ms = 26 / 27;
   const maxHumanSettleTick = Math.round(networkTickRate * 0.18);
   const minHumanSettleTick = Math.round(networkTickRate * 0.11);
-  const minimumOnlineSettleTick = practice.settleTick - maxTeleportLeadTicks;
 
   if (multiplayer.onlinePracticePaddle !== multiplayer.rankedPaddle) {
     throw new Error("Online practice and ranked human paddle profiles must stay identical until measured play justifies a split.");
+  }
+  if (Object.prototype.hasOwnProperty.call(multiplayer.onlinePracticePaddle, "maxSpeed")) {
+    throw new Error(`Human online paddle should not have a max speed cap: ${JSON.stringify(multiplayer.onlinePracticePaddle)}`);
+  }
+  if (Object.prototype.hasOwnProperty.call(multiplayer.onlinePracticePaddle, "maxAcceleration")) {
+    throw new Error(`Human online paddle should not have a max acceleration cap: ${JSON.stringify(multiplayer.onlinePracticePaddle)}`);
   }
   if (!online.firstMovementTick) {
     throw new Error(`Online paddle did not start moving during the feel profile: ${JSON.stringify({ practice, online })}`);
@@ -249,20 +260,17 @@ function assertOnlinePaddleFeelProfile() {
       })}`,
     );
   }
-  if (online.settleTick > practice.settleTick) {
-    throw new Error(`Online paddle response is slower than practice: ${JSON.stringify({ practice, online })}`);
-  }
-  if (online.settleTick < minimumOnlineSettleTick) {
+  if (Math.abs(practice.progressAt100Ms - flashProgressAt100Ms) > 0.015 || Math.abs(online.progressAt100Ms - flashProgressAt100Ms) > 0.015) {
     throw new Error(
-      `Online paddle response is too close to teleport movement: ${JSON.stringify({
+      `Human paddle response no longer matches the original Curve Ball 100 ms follow curve: ${JSON.stringify({
         practice,
         online,
-        minimumOnlineSettleTick,
+        flashProgressAt100Ms,
       })}`,
     );
   }
-  if (online.maxObservedSpeed > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
-    throw new Error(`Online paddle exceeded its configured speed cap: ${JSON.stringify({ online, multiplayer })}`);
+  if (online.settleTick > practice.settleTick) {
+    throw new Error(`Online paddle response is slower than practice: ${JSON.stringify({ practice, online })}`);
   }
 }
 
@@ -508,9 +516,6 @@ try {
   if (remainingTargetDistance >= initialTargetDistance - 0.05) {
     throw new Error(`Authoritative player paddle did not move toward its target: ${JSON.stringify(snapshot.model.player.pos)}`);
   }
-  if (lengthVec2(snapshot.model.player.vel) > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
-    throw new Error(`Server did not cap authoritative paddle speed after normal input: ${JSON.stringify(snapshot.model.player.vel)}`);
-  }
 
   first.send("unreliableSequenced", {
     type: "input",
@@ -531,9 +536,6 @@ try {
   const limit = arena.width / 2 - validationSnapshot.model.player.size / 2 - 0.08;
   if (Math.abs(validationSnapshot.model.player.target.x - limit) > 0.001 || Math.abs(validationSnapshot.model.player.target.y + limit) > 0.001) {
     throw new Error(`Server did not clamp impossible paddle target: ${JSON.stringify(validationSnapshot.model.player.target)}`);
-  }
-  if (lengthVec2(validationSnapshot.model.player.vel) > multiplayer.onlinePracticePaddle.maxSpeed + 0.001) {
-    throw new Error(`Server did not cap authoritative paddle speed: ${JSON.stringify(validationSnapshot.model.player.vel)}`);
   }
   const validationRoom = serverRoom(created.roomCode);
   if (validationRoom.audit.impossibleInputCount[0] < 1 || validationRoom.audit.suspiciousPacketCount < 1) {

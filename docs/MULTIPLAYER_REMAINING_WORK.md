@@ -37,7 +37,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 ## Known Issues From Manual Testing
 
 - [x] Local online paddle initially felt slow to start moving.
-  Fixed by moving online control toward high validation caps and shared paddle physicality instead of a low `24` speed cap.
+  Fixed by moving online control to shared paddle physicality instead of the old low `24` speed cap.
 - [ ] Re-test local paddle feel over the public VPS after the latest cap/physicality changes.
 - [ ] Record whether remaining roughness is local paddle feel, opponent paddle jitter, ball correction, missed hit feel, room flow, or server deployment instability.
 - [x] Add in-game or debug-panel visibility for the existing network metrics so manual testers do not need the browser console.
@@ -53,14 +53,14 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Add counters for held snapshots, ignored stale packets, and duplicate predicted event suppression.
 - [x] Add a simple manual test script for solo bot mode: open URL, serve, move aggressively, observe debug values, note feel.
   See `docs/NETWORK_FEEL_MANUAL_TEST.md`.
-- [x] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
-  Human online paddles now use `36` max speed and `840` max acceleration, while solo online bot rooms keep the deterministic bot's own target-speed and acceleration profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or reverting to near-teleport caps.
+- [x] Tune online paddle response using solo bot mode until local control feels close to practice mode.
+  Human online paddles now use the shared Flash-style `responseRate` profile with no human max-speed cap, while solo online bot rooms keep the deterministic bot's own target-speed and acceleration profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or drifting away from the original Curve Ball 100 ms follow curve.
 - [x] Tune opponent interpolation delay bounds after local control feels right.
   Opponent interpolation now uses explicit bounds: about two 30 Hz samples for low-latency paths, a nominal VPS profile under 100 ms, and a 150 ms cap for noisy paths. `npm run verify:multiplayer` guards the delay profile.
 - [x] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
   Ball correction now uses an adaptive 75-160 ms visual blend based on correction size, and corrections above `1.85` arena units hard-snap instead of hiding miss-sized divergence. `npm run verify:multiplayer` guards the policy against returning to the previous large threshold.
 - [x] Decide whether online practice and ranked should use identical paddle physicality.
-  Online practice and future ranked human paddles intentionally share the same frozen profile: `36` max speed and `840` max acceleration. `npm run verify:multiplayer` fails if those profiles split before measured play justifies a separate ranked tuning pass.
+  Online practice and future ranked human paddles intentionally share the same frozen profile: the Flash-style human `responseRate` with no max-speed cap. `npm run verify:multiplayer` fails if those profiles split before measured play justifies a separate ranked tuning pass.
 - [x] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
   `?netdebug=1` now shows the existing WebSocket/server RTT beside WebRTC selected candidate-pair RTT and P2P packet jitter. Same-city public measurement still needs a manual test run.
 
@@ -206,8 +206,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Validate action press frequency to prevent serve/restart spam.
   Server input handling drops action presses that arrive inside `ACTION_PRESS_MIN_INTERVAL_TICKS` and counts them as suspicious.
 - [x] Add server-side impossible-input counters.
-- [x] Decide acceptable online paddle caps separately for casual, bot test, and ranked.
-  Human casual/private and future ranked currently share the frozen online profile; online bot rooms keep the deterministic bot profile for comparison testing.
+- [x] Decide acceptable online paddle response separately for casual, bot test, and ranked.
+  Human casual/private and future ranked currently share the frozen Flash-style response profile; online bot rooms keep the deterministic bot profile for comparison testing.
 - [x] Consider separating movement responsiveness from spin generation, so responsive control does not create exploit-level spin.
   Current decision: keep one smoothed `recentSwipe` signal but rely on `physics.maxSwipeForSpin` and spin-power ramps to cap spin independently from online paddle responsiveness; split the paths only if audits or public tests show exploit-level spin.
 - [x] Add server-side match audit summary: max paddle speed observed, max acceleration observed, correction count, suspicious packet count.

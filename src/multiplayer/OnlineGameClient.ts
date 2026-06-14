@@ -10,7 +10,7 @@ import {
   shouldSampleBallCorrection,
 } from "./correctionPolicy";
 import { HostAuthoritativeP2PRoom } from "./HostAuthoritativeP2PRoom";
-import { clonePlayerInput, withOnlinePaddleLimit } from "./inputSanitization";
+import { clonePlayerInput, withOnlinePaddleResponse } from "./inputSanitization";
 import { opponentInterpolationDelayTicks } from "./interpolation";
 import { PeerConnectionAdapter, type PeerConnectionStatus } from "./PeerConnectionAdapter";
 import {
@@ -127,8 +127,7 @@ const emptyLocalInput: PlayerInput = {
   targetY: 0,
   pointerActive: false,
   actionPressed: false,
-  maxSpeed: multiplayer.onlinePracticePaddle.maxSpeed,
-  maxAcceleration: multiplayer.onlinePracticePaddle.maxAcceleration,
+  responseRate: multiplayer.onlinePracticePaddle.responseRate,
 };
 
 function fallbackInput(input: PlayerInput): PlayerInput {
@@ -510,7 +509,7 @@ export class OnlineGameClient {
   }
 
   updateFixed(dt: number, input: PlayerInput) {
-    const onlineInput = withOnlinePaddleLimit(input);
+    const onlineInput = withOnlinePaddleResponse(input);
     if (this.simulation.state.winner) {
       onlineInput.actionPressed = false;
     }
