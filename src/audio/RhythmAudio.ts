@@ -29,6 +29,8 @@ type ReactiveBurst = {
 const storageKey = "glass-rhythm-curveball.audioMuted";
 const bpm = 124;
 const beatSeconds = 60 / bpm;
+const synthBassRoots = [130.81, 146.83, 174.61, 146.83];
+const synthArpRatios = [2, 2.5, 3, 2.25, 3.75, 3, 2.5, 2.25];
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
@@ -298,7 +300,18 @@ export class RhythmAudio {
 
   private scheduleBeat(time: number, beatIndex: number, rallyIntensity: number) {
     const barBeat = beatIndex % 4;
+    const root = synthBassRoots[Math.floor(beatIndex / 4) % synthBassRoots.length];
+    const arpRatio = synthArpRatios[beatIndex % synthArpRatios.length];
     this.scheduleKick(time, barBeat === 0 ? 0.72 : 0.46);
+    this.scheduleSynthPulse(time + beatSeconds * 0.02, root, 0.34, 0.012 + rallyIntensity * 0.015, 520, 0);
+    this.scheduleSynthPulse(
+      time + beatSeconds * (barBeat % 2 === 0 ? 0.5 : 0.25),
+      root * arpRatio,
+      0.16,
+      0.009 + rallyIntensity * 0.018,
+      1900 + rallyIntensity * 900,
+      barBeat === 1 ? -0.16 : 0.16,
+    );
 
     if (barBeat === 1 || barBeat === 3) {
       this.scheduleNoise(time + beatSeconds * 0.5, 0.035 + rallyIntensity * 0.028, 0.022, 4200, 0.15);
@@ -314,6 +327,18 @@ export class RhythmAudio {
 
     if (rallyIntensity > 0.72 && barBeat !== 0) {
       this.scheduleNoise(time + beatSeconds * 0.25, 0.026, 0.012, 6100, 0.24);
+    }
+
+    if (rallyIntensity > 0.55) {
+      const liftRatio = synthArpRatios[(beatIndex + 3) % synthArpRatios.length];
+      this.scheduleSynthPulse(
+        time + beatSeconds * 0.75,
+        root * liftRatio,
+        0.12,
+        0.008 + rallyIntensity * 0.012,
+        2400 + rallyIntensity * 1100,
+        0.22,
+      );
     }
   }
 
@@ -369,6 +394,54 @@ export class RhythmAudio {
     const time = this.context.currentTime + 0.025;
     this.scheduleGlassTone(time, 659.25, 0.18, 0.045, -0.12);
     this.scheduleGlassTone(time + 0.055, 987.77, 0.2, 0.038, 0.12);
+  }
+
+  private scheduleSynthPulse(
+    time: number,
+    frequency: number,
+    duration: number,
+    gainValue: number,
+    filterFrequency: number,
+    panValue: number,
+  ) {
+    const context = this.context;
+    if (!context || !this.musicGain) return;
+    const lowVoice = frequency < 240;
+    this.queueReactiveBurst(time, {
+      bass: lowVoice ? clamp(gainValue * 18, 0.04, 0.42) : 0,
+      lowMid: lowVoice ? clamp(gainValue * 14, 0.04, 0.34) : clamp(gainValue * 5, 0.03, 0.18),
+      mid: lowVoice ? 0 : clamp(gainValue * 7, 0.04, 0.32),
+      high: frequency > 900 ? clamp(gainValue * 4.5, 0.02, 0.16) : 0,
+      shimmer: frequency > 500 ? clamp(gainValue * 7, 0.04, 0.3) : 0,
+      band: this.frequencyToBand(frequency),
+      amount: clamp(gainValue * 18, 0.08, lowVoice ? 0.44 : 0.36),
+      spread: lowVoice ? 2.8 : 1.9,
+    });
+
+    const oscillator = context.createOscillator();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    const pan = context.createStereoPanner();
+
+    oscillator.type = "sawtooth";
+    oscillator.frequency.setValueAtTime(frequency, time);
+    oscillator.detune.setValueAtTime(lowVoice ? -7 : 5, time);
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(filterFrequency, time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(filterFrequency * 0.62, 80), time + duration);
+    filter.Q.value = lowVoice ? 0.85 : 1.25;
+    pan.pan.value = panValue;
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(gainValue, time + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+    oscillator.connect(filter);
+    filter.connect(gain);
+    gain.connect(pan);
+    pan.connect(this.musicGain);
+    oscillator.start(time);
+    oscillator.stop(time + duration + 0.025);
   }
 
   private scheduleKick(time: number, velocity: number) {

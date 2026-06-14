@@ -27,7 +27,7 @@ Durable project knowledge for future contributors and agents.
 * Procedural rhythm audio is owned by `src/audio/RhythmAudio.ts`.
   * It consumes the same `SimulationEvent` stream as rendering for quantized serve, paddle-hit, wall-bounce, score, and match-end cues.
   * The music bed is generated with Web Audio nodes, resumes only after a user gesture, persists mute state in local storage, and exposes a compact HUD toggle.
-  * Rally count adds audio layers, while ball depth/spin/pace drive the bed filter so the "Rhythm" identity is gameplay-reactive rather than a static loop.
+  * The beat scheduler includes a restrained procedural synth bass and arpeggio layer under the kick/noise/glass tones. Rally count adds audio layers, while ball depth/spin/pace drive the bed filter so the "Rhythm" identity is gameplay-reactive rather than a static loop.
   * `RhythmAudio` publishes a compact `AudioReactiveState` from its scheduled synth cues. Rendering uses that synthetic analyzer data for music-reactive visuals without sampling mixed audio or coupling Web Audio nodes into the scene.
 * The current glass/impact presentation pass is render-owned:
   * `GameScene` generates a procedural equirectangular environment/background texture and assigns it to `scene.environment` for glass materials.
