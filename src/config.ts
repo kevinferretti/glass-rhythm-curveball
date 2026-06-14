@@ -20,7 +20,7 @@ export const cameraRig = {
 };
 
 export const paddles = {
-  size: 2.05,
+  size: 1.72,
   wallInset: 0.08,
   maxSpeed: humanPaddleResponse.maxSpeed,
   maxAcceleration: humanPaddleResponse.maxAcceleration,

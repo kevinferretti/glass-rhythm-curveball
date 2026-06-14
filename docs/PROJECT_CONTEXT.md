@@ -38,6 +38,7 @@ Durable project knowledge for future contributors and agents.
   * The debug snapshot exposes timing overload counts, dropped time, last frame/simulated durations, fixed steps, and cumulative ball path travel.
   * `npm run verify:render` uses cumulative ball path travel rather than net z displacement, so bounces do not mask real movement and tiny slow-motion drift no longer passes.
 * Paddle control is a shared gameplay rule, not a browser-only presentation detail.
+  * `paddles.size` is the shared paddle hitbox and rendered face size. The current value is `1.72`, tightening the hit window while leaving paddle movement speed/acceleration unchanged.
   * `paddles.maxSpeed` and `paddles.maxAcceleration` define the default physical human paddle response for local play. The current profile is `36` max speed and `840` max acceleration so mouse movement feels quick without returning to instant target teleporting.
   * `PlayerInput.maxSpeed` and `PlayerInput.maxAcceleration` can cap or tune specific controllers, including online authority and deterministic bots. Deterministic bots keep their own `gameplay.botPaddle.maxAcceleration` profile so human mouse tuning does not silently retune bot balance.
   * `PaddleState.recentSwipe` is the shared smoothed velocity signal for both serves and rally hits, so rally spin does not depend on one 120 Hz tick lining up with a pointer event.
