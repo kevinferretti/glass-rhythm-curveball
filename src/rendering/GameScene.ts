@@ -34,7 +34,9 @@ const bloomBaseStrength = 0.32;
 const bloomPeakStrength = 0.52;
 const bloomRadius = 0.3;
 const bloomThreshold = 0.24;
-const atmosphereOpacity = 0.16;
+const arenaDepthFrameCount = 8;
+const arenaInnerFrameOpacity = 0.14;
+const arenaCornerRailOpacity = 0.18;
 
 type TrailPoint = {
   x: number;
@@ -94,54 +96,22 @@ function makeEnvironmentTexture() {
   context.fillStyle = vertical;
   context.fillRect(0, 0, canvas.width, canvas.height);
 
-  const cyanGlow = context.createRadialGradient(canvas.width * 0.26, canvas.height * 0.42, 0, canvas.width * 0.26, canvas.height * 0.42, 210);
-  cyanGlow.addColorStop(0, "rgba(107, 242, 255, 0.36)");
-  cyanGlow.addColorStop(0.42, "rgba(107, 242, 255, 0.09)");
+  const cyanGlow = context.createRadialGradient(canvas.width * 0.26, canvas.height * 0.42, 0, canvas.width * 0.26, canvas.height * 0.42, 190);
+  cyanGlow.addColorStop(0, "rgba(107, 242, 255, 0.14)");
+  cyanGlow.addColorStop(0.5, "rgba(107, 242, 255, 0.035)");
   cyanGlow.addColorStop(1, "rgba(107, 242, 255, 0)");
   context.fillStyle = cyanGlow;
   context.fillRect(0, 0, canvas.width, canvas.height);
 
-  const amberGlow = context.createRadialGradient(canvas.width * 0.76, canvas.height * 0.58, 0, canvas.width * 0.76, canvas.height * 0.58, 190);
-  amberGlow.addColorStop(0, "rgba(255, 207, 122, 0.28)");
-  amberGlow.addColorStop(0.44, "rgba(255, 207, 122, 0.07)");
+  const amberGlow = context.createRadialGradient(canvas.width * 0.76, canvas.height * 0.58, 0, canvas.width * 0.76, canvas.height * 0.58, 170);
+  amberGlow.addColorStop(0, "rgba(255, 207, 122, 0.12)");
+  amberGlow.addColorStop(0.5, "rgba(255, 207, 122, 0.03)");
   amberGlow.addColorStop(1, "rgba(255, 207, 122, 0)");
   context.fillStyle = amberGlow;
   context.fillRect(0, 0, canvas.width, canvas.height);
 
-  context.globalCompositeOperation = "lighter";
-  for (let i = 0; i < 16; i += 1) {
-    const x = ((i * 73) % canvas.width) + 12;
-    context.strokeStyle = i % 2 === 0 ? "rgba(107, 242, 255, 0.045)" : "rgba(255, 207, 122, 0.035)";
-    context.lineWidth = 1;
-    context.beginPath();
-    context.moveTo(x, canvas.height * 0.12);
-    context.lineTo((x + 128) % canvas.width, canvas.height * 0.88);
-    context.stroke();
-  }
-  context.globalCompositeOperation = "source-over";
-
   const texture = new THREE.CanvasTexture(canvas);
   texture.mapping = THREE.EquirectangularReflectionMapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function makeRadialTexture(inner: string, outer: string) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const context = canvas.getContext("2d");
-  if (!context) {
-    throw new Error("Unable to create radial texture canvas.");
-  }
-  const gradient = context.createRadialGradient(128, 128, 0, 128, 128, 128);
-  gradient.addColorStop(0, inner);
-  gradient.addColorStop(1, outer);
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, canvas.width, canvas.height);
-
-  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
@@ -572,8 +542,6 @@ export class GameScene {
   }
 
   private buildArena() {
-    this.buildAtmosphere();
-
     const wallMaterial = new THREE.MeshPhysicalMaterial({
       color: "#9fffff",
       roughness: 0.2,
@@ -633,10 +601,10 @@ export class GameScene {
     farGoal.position.z = arena.wallZ;
     this.scene.add(farGoal);
 
-    for (let i = 0; i <= 14; i += 1) {
-      const z = THREE.MathUtils.lerp(-arena.wallZ, arena.wallZ, i / 14);
+    for (let i = 0; i <= arenaDepthFrameCount; i += 1) {
+      const z = THREE.MathUtils.lerp(-arena.wallZ, arena.wallZ, i / arenaDepthFrameCount);
       const color = i % 2 === 0 ? "#6bf2ff" : "#ffcf7a";
-      this.makeRectFrame(z, color, i === 0 || i === 14 ? 0.58 : 0.2);
+      this.makeRectFrame(z, color, i === 0 || i === arenaDepthFrameCount ? 0.58 : arenaInnerFrameOpacity);
     }
 
     const hw = arena.width / 2;
@@ -649,41 +617,8 @@ export class GameScene {
       [new THREE.Vector3(-hw, hh, -dz), new THREE.Vector3(-hw, hh, dz)],
     ];
     corners.forEach(([start, end], index) => {
-      this.makeRail(start, end, index % 2 === 0 ? "#6bf2ff" : "#ffcf7a", 0.42);
+      this.makeRail(start, end, index % 2 === 0 ? "#6bf2ff" : "#ffcf7a", arenaCornerRailOpacity);
     });
-
-    for (let i = 1; i < 4; i += 1) {
-      const t = i / 4;
-      const x = THREE.MathUtils.lerp(-hw, hw, t);
-      const y = THREE.MathUtils.lerp(-hh, hh, t);
-      this.makeRail(new THREE.Vector3(x, -hh, -dz), new THREE.Vector3(x, -hh, dz), "#6bf2ff", 0.12);
-      this.makeRail(new THREE.Vector3(x, hh, -dz), new THREE.Vector3(x, hh, dz), "#6bf2ff", 0.12);
-      this.makeRail(new THREE.Vector3(-hw, y, -dz), new THREE.Vector3(-hw, y, dz), "#ffcf7a", 0.12);
-      this.makeRail(new THREE.Vector3(hw, y, -dz), new THREE.Vector3(hw, y, dz), "#ffcf7a", 0.12);
-    }
-  }
-
-  private buildAtmosphere() {
-    const nearTexture = makeRadialTexture("rgba(107, 242, 255, 0.16)", "rgba(6, 16, 20, 0)");
-    const farTexture = makeRadialTexture("rgba(255, 207, 122, 0.13)", "rgba(6, 16, 20, 0)");
-    const makePlane = (z: number, texture: THREE.CanvasTexture) => {
-      const material = new THREE.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        opacity: atmosphereOpacity,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(arena.width * 1.65, arena.height * 1.65), material);
-      mesh.position.z = z;
-      mesh.renderOrder = -100;
-      this.scene.add(mesh);
-    };
-
-    makePlane(-arena.wallZ - 0.08, nearTexture);
-    makePlane(arena.wallZ + 0.08, farTexture);
   }
 
   private makePaddle(color: THREE.ColorRepresentation, z: number, size: number): PaddleVisual {

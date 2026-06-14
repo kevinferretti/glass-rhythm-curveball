@@ -25,7 +25,8 @@ Durable project knowledge for future contributors and agents.
   * Rally count adds audio layers, while ball depth/spin/pace drive the bed filter so the "Rhythm" identity is gameplay-reactive rather than a static loop.
 * The current glass/impact presentation pass is render-owned:
   * `GameScene` generates a procedural equirectangular environment/background texture and assigns it to `scene.environment` for glass materials.
-  * Atmospheric cyan/amber panes, environment intensity on glass walls/paddles/ball, pooled trail/wave/ribbon geometry, visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, impact-position wall rings, and mobile vibration hooks are presentation-only effects driven by simulation state/events.
+  * The environment texture is intentionally subtle and avoids full-screen streaks or additive haze planes; depth should come from the structural arena frames, corner rails, and gameplay objects rather than a smudged-lens overlay.
+  * Environment intensity on glass walls/paddles/ball, pooled trail/wave/ribbon geometry, visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, impact-position wall rings, and mobile vibration hooks are presentation-only effects driven by simulation state/events.
   * `cameraRig` contains durable framing ratios only. `GameScene` derives and owns runtime `cameraHomeZ`, so camera punch and local-player mirroring do not mutate config.
   * Render quality caps mobile-like DPR at 1.5, caps desktop at 2, and adaptively steps renderer/composer pixel ratio down after sustained slow frames and back up after sustained recovery. The adaptive floor stays at 1 CSS pixel per backing pixel so performance recovery does not upscale the full scene into visible blur. `GameScene.getDebugState()` exposes the current pixel ratio and cap for render verification.
   * `#game` sets `touch-action: none` so browser gestures do not consume paddle drags on touch devices.
