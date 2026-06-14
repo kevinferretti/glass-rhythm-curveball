@@ -29,14 +29,15 @@ type PaddleVisual = {
 
 const maxTrailPoints = 38;
 const trailPositionComponents = maxTrailPoints * 3;
-const fogDensity = 0.034;
-const bloomBaseStrength = 0.32;
-const bloomPeakStrength = 0.52;
-const bloomRadius = 0.3;
-const bloomThreshold = 0.24;
+const fogDensity = 0.022;
+const bloomBaseStrength = 0.11;
+const bloomPeakStrength = 0.24;
+const bloomRadius = 0.18;
+const bloomThreshold = 0.52;
 const arenaDepthFrameCount = 8;
-const arenaInnerFrameOpacity = 0.14;
-const arenaCornerRailOpacity = 0.18;
+const arenaInnerFrameOpacity = 0.24;
+const arenaCornerRailOpacity = 0.48;
+const arenaRailThickness = 0.058;
 
 type TrailPoint = {
   x: number;
@@ -44,13 +45,18 @@ type TrailPoint = {
   z: number;
 };
 
-function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number) {
+type LineMaterialOptions = {
+  additive?: boolean;
+  depthWrite?: boolean;
+};
+
+function makeLineMaterial(color: THREE.ColorRepresentation, opacity: number, options: LineMaterialOptions = {}) {
   return new THREE.LineBasicMaterial({
     color,
     transparent: true,
     opacity,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+    blending: options.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    depthWrite: options.depthWrite ?? false,
   });
 }
 
@@ -198,14 +204,14 @@ export class GameScene {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    const ambient = new THREE.AmbientLight("#b8faff", 0.34);
+    const ambient = new THREE.AmbientLight("#d8fdff", 0.26);
     this.scene.add(ambient);
 
-    this.keyLight = new THREE.PointLight("#9df6ff", 2.8, 34, 1.5);
+    this.keyLight = new THREE.PointLight("#9df6ff", 2.1, 30, 1.7);
     this.keyLight.position.set(0, 2.8, -8.5);
     this.scene.add(this.keyLight);
 
-    this.farLight = new THREE.PointLight("#ffcf7a", 2.2, 34, 1.7);
+    this.farLight = new THREE.PointLight("#ffcf7a", 1.7, 30, 1.8);
     this.farLight.position.set(0, -2.5, 8.5);
     this.scene.add(this.farLight);
 
@@ -217,16 +223,16 @@ export class GameScene {
       new THREE.SphereGeometry(0.2, 34, 18),
       new THREE.MeshPhysicalMaterial({
         color: "#f4ffff",
-        emissive: "#baffff",
-        emissiveIntensity: 2.4,
-        roughness: 0.08,
+        emissive: "#8edfe7",
+        emissiveIntensity: 0.76,
+        roughness: 0.16,
         metalness: 0,
-        transmission: 0.24,
-        thickness: 0.36,
+        transmission: 0.1,
+        thickness: 0.24,
         ior: 1.38,
         clearcoat: 1,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 1.9,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.25,
       }),
     );
     this.scene.add(this.ballMesh);
@@ -238,7 +244,7 @@ export class GameScene {
       this.trailPoints[i].z = initialBallPoint.z;
     }
     this.trailGeometry = makeDynamicLineGeometry(this.trailPositions);
-    this.trailMaterial = makeLineMaterial("#6bf2ff", 0.75);
+    this.trailMaterial = makeLineMaterial("#6bf2ff", 0.52, { additive: true });
     const trailLine = new THREE.Line(this.trailGeometry, this.trailMaterial);
     trailLine.frustumCulled = false;
     this.scene.add(trailLine);
@@ -250,7 +256,7 @@ export class GameScene {
     this.trailRibbonMaterial = new THREE.MeshBasicMaterial({
       color: "#6bf2ff",
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.06,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -260,12 +266,12 @@ export class GameScene {
     this.scene.add(trailRibbon);
 
     this.waveGeometry = makeDynamicLineGeometry(this.wavePositions);
-    this.waveMaterial = makeLineMaterial("#ffcf7a", 0.48);
+    this.waveMaterial = makeLineMaterial("#ffcf7a", 0.28, { additive: true });
     const waveLine = new THREE.Line(this.waveGeometry, this.waveMaterial);
     waveLine.frustumCulled = false;
     this.scene.add(waveLine);
 
-    this.depthFrameMaterial = makeLineMaterial("#eaffff", 0.48);
+    this.depthFrameMaterial = makeLineMaterial("#eaffff", 0.66);
     const depthFrameInset = 0.08;
     const depthFrameHalfWidth = arena.width / 2 - depthFrameInset;
     const depthFrameHalfHeight = arena.height / 2 - depthFrameInset;
@@ -330,13 +336,13 @@ export class GameScene {
         this.makePulse(event.z, simulationColor(event.color), event.maxScale, event.duration);
       } else if (event.type === "wallBounce") {
         this.makeWallImpactPulse(event.x, event.y, event.z, event.axis, event.axis === "x" ? colors.cyanDim : colors.amberDim);
-        this.registerImpact(event.x, event.y, event.z, 0.22, 0.024);
+        this.registerImpact(event.x, event.y, event.z, 0.28, 0.02);
         this.vibrate(5);
       } else if (event.type === "serve") {
-        this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, 0.28, 0.026);
+        this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, 0.3, 0.024);
       } else if (event.type === "paddleHit") {
-        this.makePulse(event.ball.pos.z, event.player === 0 ? colors.cyan : colors.amber, 4.7, 0.34);
-        this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, event.player === this.localPlayer ? 0.48 : 0.34, 0.038);
+        this.makePulse(event.ball.pos.z, event.player === 0 ? colors.cyan : colors.amber, 3.4, 0.24);
+        this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, event.player === this.localPlayer ? 0.58 : 0.4, 0.034);
         if (event.player === this.localPlayer) {
           this.vibrate(12);
         }
@@ -352,12 +358,12 @@ export class GameScene {
     const material = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.58,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.39, 0.405, 96), material);
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.395, 96), material);
     mesh.position.z = z;
     this.scene.add(mesh);
     this.pulses.push({ mesh, age: 0, duration, maxScale, material });
@@ -367,12 +373,12 @@ export class GameScene {
     const material = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.68,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.235, 72), material);
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.225, 72), material);
     mesh.position.set(x, y, z);
     if (axis === "x") {
       mesh.rotation.y = Math.PI / 2;
@@ -380,7 +386,7 @@ export class GameScene {
       mesh.rotation.x = Math.PI / 2;
     }
     this.scene.add(mesh);
-    this.pulses.push({ mesh, age: 0, duration: 0.36, maxScale: 2.4, material });
+    this.pulses.push({ mesh, age: 0, duration: 0.24, maxScale: 1.7, material });
   }
 
   updateVisuals(dt: number, context: VisualContext, now: number, adjustments: VisualAdjustments = {}) {
@@ -430,20 +436,20 @@ export class GameScene {
     const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
     const ballMaterial = this.ballMesh.material;
-    ballMaterial.emissiveIntensity = THREE.MathUtils.lerp(1.7, 4.6, Math.max(spinAmount, paceAmount, nearAmount * 0.82));
+    ballMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.42, 1.38, Math.max(spinAmount * 0.8, paceAmount, nearAmount * 0.62));
     const squash = this.ballSquash;
-    this.ballMesh.scale.set(1 + squash * 0.24, 1 + squash * 0.2, 1 + paceAmount * 0.2 - squash * 0.16);
+    this.ballMesh.scale.set(1 + squash * 0.3, 1 + squash * 0.24, 1 + paceAmount * 0.12 - squash * 0.2);
 
-    this.trailMaterial.opacity = THREE.MathUtils.lerp(0.42, 0.9, Math.max(paceAmount, nearAmount * 0.6));
-    this.trailRibbonMaterial.opacity = THREE.MathUtils.lerp(0.08, 0.24, Math.max(paceAmount, spinAmount, nearAmount * 0.5));
+    this.trailMaterial.opacity = THREE.MathUtils.lerp(0.24, 0.58, Math.max(paceAmount, nearAmount * 0.52));
+    this.trailRibbonMaterial.opacity = THREE.MathUtils.lerp(0.025, 0.095, Math.max(paceAmount, spinAmount, nearAmount * 0.44));
     this.trailRibbonMaterial.color.copy(this.depthColor).lerp(colors.pearl, 0.18);
-    this.waveMaterial.opacity = THREE.MathUtils.lerp(0.22, 0.66, spinAmount);
+    this.waveMaterial.opacity = THREE.MathUtils.lerp(0.12, 0.34, spinAmount);
     this.waveMaterial.color.copy(colors.amber).lerp(this.depthColor, 0.62 + spinAmount * 0.22);
 
     this.rails.rotation.z = Math.sin(now * 0.00018) * 0.006;
-    this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, 2.5 + spinAmount * 0.9, 1 - Math.exp(-2.8 * dt));
-    this.farLight.intensity = THREE.MathUtils.lerp(this.farLight.intensity, 2.1 + paceAmount * 0.7, 1 - Math.exp(-2.8 * dt));
-    this.bloomPass.strength = THREE.MathUtils.lerp(bloomBaseStrength, bloomPeakStrength, Math.max(this.scoreFlash, paceAmount * 0.46));
+    this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, 1.9 + spinAmount * 0.48, 1 - Math.exp(-2.8 * dt));
+    this.farLight.intensity = THREE.MathUtils.lerp(this.farLight.intensity, 1.55 + paceAmount * 0.38, 1 - Math.exp(-2.8 * dt));
+    this.bloomPass.strength = THREE.MathUtils.lerp(bloomBaseStrength, bloomPeakStrength, Math.max(this.scoreFlash * 0.7, paceAmount * 0.34));
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, localPaddle.pos.x * 0.055, 1 - Math.exp(-2.5 * dt));
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, localPaddle.pos.y * 0.055, 1 - Math.exp(-2.5 * dt));
     const side = this.localPlayer === 0 ? -1 : 1;
@@ -544,15 +550,15 @@ export class GameScene {
   private buildArena() {
     const wallMaterial = new THREE.MeshPhysicalMaterial({
       color: "#9fffff",
-      roughness: 0.2,
+      roughness: 0.38,
       metalness: 0,
-      transmission: 0.08,
-      thickness: 0.42,
-      envMapIntensity: 1.45,
+      transmission: 0.03,
+      thickness: 0.38,
+      envMapIntensity: 0.82,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.13,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
     });
 
@@ -582,14 +588,14 @@ export class GameScene {
 
     const farGoalMaterial = new THREE.MeshPhysicalMaterial({
       color: "#ffe0a0",
-      roughness: 0.34,
-      transmission: 0.1,
-      thickness: 0.32,
-      envMapIntensity: 1.3,
+      roughness: 0.42,
+      transmission: 0.04,
+      thickness: 0.28,
+      envMapIntensity: 0.78,
       transparent: true,
-      opacity: 0.075,
+      opacity: 0.12,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
     });
 
@@ -601,10 +607,12 @@ export class GameScene {
     farGoal.position.z = arena.wallZ;
     this.scene.add(farGoal);
 
+    this.buildBoundaryRails();
+
     for (let i = 0; i <= arenaDepthFrameCount; i += 1) {
       const z = THREE.MathUtils.lerp(-arena.wallZ, arena.wallZ, i / arenaDepthFrameCount);
       const color = i % 2 === 0 ? "#6bf2ff" : "#ffcf7a";
-      this.makeRectFrame(z, color, i === 0 || i === arenaDepthFrameCount ? 0.58 : arenaInnerFrameOpacity);
+      this.makeRectFrame(z, color, i === 0 || i === arenaDepthFrameCount ? 0.76 : arenaInnerFrameOpacity);
     }
 
     const hw = arena.width / 2;
@@ -621,32 +629,84 @@ export class GameScene {
     });
   }
 
+  private buildBoundaryRails() {
+    const hw = arena.width / 2;
+    const hh = arena.height / 2;
+    const dz = arena.wallZ;
+    const t = arenaRailThickness;
+    const endFrameDepth = t * 1.35;
+    const nearColor = colors.cyan;
+    const farColor = colors.amber;
+    const cornerColor = colors.pearl;
+
+    [-dz, dz].forEach((z) => {
+      const color = z < 0 ? nearColor : farColor;
+      this.makeBoundaryBlock(0, -hh, z, arena.width + t * 2, t, endFrameDepth, color, 0.68);
+      this.makeBoundaryBlock(0, hh, z, arena.width + t * 2, t, endFrameDepth, color, 0.68);
+      this.makeBoundaryBlock(-hw, 0, z, t, arena.height + t * 2, endFrameDepth, color, 0.68);
+      this.makeBoundaryBlock(hw, 0, z, t, arena.height + t * 2, endFrameDepth, color, 0.68);
+    });
+
+    this.makeBoundaryBlock(-hw, -hh, 0, t, t, arena.depth + t * 2, cornerColor, 0.46);
+    this.makeBoundaryBlock(hw, -hh, 0, t, t, arena.depth + t * 2, cornerColor, 0.46);
+    this.makeBoundaryBlock(hw, hh, 0, t, t, arena.depth + t * 2, cornerColor, 0.46);
+    this.makeBoundaryBlock(-hw, hh, 0, t, t, arena.depth + t * 2, cornerColor, 0.46);
+  }
+
+  private makeBoundaryBlock(
+    x: number,
+    y: number,
+    z: number,
+    width: number,
+    height: number,
+    depth: number,
+    color: THREE.ColorRepresentation,
+    opacity: number,
+  ) {
+    const material = new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: 0.32,
+      metalness: 0,
+      transmission: 0.02,
+      thickness: 0.16,
+      envMapIntensity: 0.7,
+      transparent: true,
+      opacity,
+      blending: THREE.NormalBlending,
+      depthWrite: true,
+    });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+  }
+
   private makePaddle(color: THREE.ColorRepresentation, z: number, size: number): PaddleVisual {
     const group = new THREE.Group();
     group.position.z = z;
 
     const fillMaterial = new THREE.MeshPhysicalMaterial({
       color,
-      roughness: 0.13,
+      roughness: 0.28,
       metalness: 0,
-      transmission: 0.38,
-      thickness: 0.22,
-      envMapIntensity: 1.72,
+      transmission: 0.12,
+      thickness: 0.2,
+      envMapIntensity: 0.94,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.5,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
     });
 
     const fill = new THREE.Mesh(new THREE.PlaneGeometry(size, size), fillMaterial);
     group.add(fill);
 
     const edge = new THREE.EdgesGeometry(new THREE.PlaneGeometry(size, size));
-    const rim = new THREE.LineSegments(edge, makeLineMaterial(color, 0.92));
+    const rim = new THREE.LineSegments(edge, makeLineMaterial(color, 0.98));
     rim.position.z = 0.012;
     group.add(rim);
 
-    const crossMaterial = makeLineMaterial(color, 0.28);
+    const crossMaterial = makeLineMaterial(color, 0.44);
     const crossGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(-size / 2, 0, 0.016),
       new THREE.Vector3(size / 2, 0, 0.016),
@@ -666,9 +726,9 @@ export class GameScene {
   private updatePaddleMesh(visual: PaddleVisual, paddle: PaddleState) {
     visual.group.position.x = paddle.pos.x;
     visual.group.position.y = paddle.pos.y;
-    const speedGlow = THREE.MathUtils.clamp(lengthVec2(paddle.vel) / 26, 0, 1);
-    visual.fill.material.opacity = THREE.MathUtils.lerp(0.24, 0.46, speedGlow);
-    visual.rim.scale.setScalar(THREE.MathUtils.lerp(1, 1.035, speedGlow));
+    const speedPressure = THREE.MathUtils.clamp(lengthVec2(paddle.vel) / 26, 0, 1);
+    visual.fill.material.opacity = THREE.MathUtils.lerp(0.48, 0.62, speedPressure);
+    visual.rim.scale.setScalar(THREE.MathUtils.lerp(1, 1.022, speedPressure));
   }
 
   private updatePulses(dt: number) {
@@ -677,8 +737,8 @@ export class GameScene {
       pulse.age += dt;
       const t = THREE.MathUtils.clamp(pulse.age / pulse.duration, 0, 1);
       const eased = 1 - Math.pow(1 - t, 3);
-      pulse.mesh.scale.setScalar(THREE.MathUtils.lerp(0.2, pulse.maxScale, eased));
-      pulse.material.opacity = (1 - t) * 0.54;
+      pulse.mesh.scale.setScalar(THREE.MathUtils.lerp(0.58, pulse.maxScale, eased));
+      pulse.material.opacity = (1 - t) * 0.44;
       if (t >= 1) {
         this.scene.remove(pulse.mesh);
         pulse.mesh.geometry.dispose();
@@ -826,10 +886,10 @@ export class GameScene {
     this.depthFrame.position.z = context.ball.pos.z;
     this.depthFrame.scale.setScalar(1 + timingPulse * 0.018);
     this.depthFrameMaterial.color.copy(this.depthColor);
-    this.depthFrameMaterial.opacity = THREE.MathUtils.lerp(0.2, 0.78, Math.max(nearAmount * 0.65, timingPulse)) * breathingPulse;
+    this.depthFrameMaterial.opacity = THREE.MathUtils.lerp(0.34, 0.92, Math.max(nearAmount * 0.62, timingPulse)) * breathingPulse;
 
     const ballMaterial = this.ballMesh.material;
-    ballMaterial.color.copy(this.depthColor);
+    ballMaterial.color.copy(colors.pearl).lerp(this.depthColor, 0.7);
     ballMaterial.emissive.copy(this.depthColor);
 
     this.trailMaterial.color.copy(this.depthColor);
@@ -840,9 +900,9 @@ export class GameScene {
     const closePulse = timingPulse * (0.84 + Math.sin(now * 0.04) * 0.16);
     rimMaterial.color.copy(localColor).lerp(colors.pearl, closePulse);
     rimMaterial.opacity = THREE.MathUtils.lerp(0.88, 1, closePulse);
-    localVisual.rim.scale.setScalar(Math.max(localVisual.rim.scale.x, 1 + closePulse * 0.1));
+    localVisual.rim.scale.setScalar(Math.max(localVisual.rim.scale.x, 1 + closePulse * 0.055));
 
-    localVisual.fill.material.opacity = Math.max(localVisual.fill.material.opacity, 0.28 + closePulse * 0.2);
+    localVisual.fill.material.opacity = Math.max(localVisual.fill.material.opacity, 0.52 + closePulse * 0.1);
   }
 
   private getLocalPaddle(context: VisualContext) {

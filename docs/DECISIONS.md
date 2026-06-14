@@ -82,6 +82,8 @@ Durable decision log for project design choices.
   The collision helper already owns the clamped wall position, so `wallBounce` events now carry `x/y/z` instead of only depth. Rendering can place rings on the struck wall plane and audio can pan wall cues without duplicating collision inference in presentation layers.
 * Use generated scene lighting assets for the glass pass.
   The project creates its environment/background procedurally in `GameScene` instead of adding image assets. The background should support glass reflections without reading as a smudged camera lens, so full-screen streaks, additive haze panes, and decorative side-wall guide rails are avoided in favor of structural arena frames and gameplay-driven effects.
+* Treat glow as a contact and motion accent, not the arena baseline.
+  The arena walls, frames, and paddle faces use normal-blended glass and thin non-emissive boundary rail geometry with lower fog/bloom, while additive treatment is reserved for trails and spin/impact accents. This keeps the glass identity but makes wall and paddle contact read firmer without changing simulation collisions.
 * Keep juice effects presentation-only and event-driven.
   Ribbon trails, short visual impact hold, ball squash/stretch, camera punch, score-slam HUD classes, and mobile vibration are driven by simulation events or state but do not feed back into gameplay. This preserves deterministic replay behavior while making impacts more readable.
 * Track match presentation from simulation events.
