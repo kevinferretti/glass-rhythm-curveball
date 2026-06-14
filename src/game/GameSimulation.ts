@@ -131,8 +131,8 @@ export class GameSimulation {
     const sweepOffset = (sweepProgress * 2 - 1) * sweepAmount;
     const target = incoming
       ? vec2(
-          predicted.x * returnCentering + awayFromOpponent.x * sweepOffset + disguise.x,
-          predicted.y * returnCentering + awayFromOpponent.y * sweepOffset + disguise.y,
+          predicted.x * returnCentering - awayFromOpponent.x * sweepOffset + disguise.x,
+          predicted.y * returnCentering - awayFromOpponent.y * sweepOffset + disguise.y,
         )
       : calmTarget;
     const [limitX, limitY] = this.getPaddleLimit(targetPaddle);
@@ -288,8 +288,9 @@ export class GameSimulation {
     const swipeSpeed = Math.min(rawSwipeSpeed, physics.maxSwipeForSpin);
     const spinPower = smoothRamp(swipeSpeed, physics.minSwipeForSpin, physics.fullSwipeForSpin);
     const lateSpinPower = smoothRamp(swipeSpeed, physics.lateSpinStartSwipe, physics.lateSpinFullSwipe);
-    const spinDirection = rawSwipeSpeed > 0.001 ? normalizeVec2(rawSwipe) : vec2(0, 0);
-    const launch = vec2(spinDirection.x * spinPower * physics.swipeLaunchInfluence, spinDirection.y * spinPower * physics.swipeLaunchInfluence);
+    const swipeDirection = rawSwipeSpeed > 0.001 ? normalizeVec2(rawSwipe) : vec2(0, 0);
+    const curveDirection = vec2(-swipeDirection.x, -swipeDirection.y);
+    const launch = vec2(swipeDirection.x * spinPower * physics.swipeLaunchInfluence, swipeDirection.y * spinPower * physics.swipeLaunchInfluence);
     clampLengthVec2(launch, 0, physics.maxTransverseSpeed);
 
     const pace = clamp(basePace + spinPower * 0.9, physics.minForwardSpeed, physics.maxPace);
@@ -298,8 +299,8 @@ export class GameSimulation {
     this.ball.vel.x = launch.x;
     this.ball.vel.y = launch.y;
     this.ball.vel.z = outgoingDirection * Math.max(physics.minForwardSpeed, Math.sqrt(Math.max(pace * pace - launchLengthSq, physics.minForwardSpeed ** 2)));
-    setVec2(this.ball.spin, spinDirection.x * spinPower * physics.maxSpin, spinDirection.y * spinPower * physics.maxSpin);
-    setVec2(this.ball.lateSpin, spinDirection.x * lateSpinPower * physics.maxLateSpin, spinDirection.y * lateSpinPower * physics.maxLateSpin);
+    setVec2(this.ball.spin, curveDirection.x * spinPower * physics.maxSpin, curveDirection.y * spinPower * physics.maxSpin);
+    setVec2(this.ball.lateSpin, curveDirection.x * lateSpinPower * physics.maxLateSpin, curveDirection.y * lateSpinPower * physics.maxLateSpin);
     this.ball.spinAge = 0;
   }
 

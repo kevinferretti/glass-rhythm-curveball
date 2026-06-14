@@ -54,7 +54,7 @@ function verifyArenaBounds() {
   assert(pulses[1].axis === "y" && approxEqual(pulses[1].y, limitY), `y impact pulse was not at the wall: ${JSON.stringify(pulses[1])}`);
 }
 
-function verifyServeSpinUsesRecentSwipe() {
+function verifyServeSpinBreaksOppositeRecentSwipe() {
   const simulation = new GameSimulation();
   simulation.resetBall();
   setVec2(simulation.player.recentSwipe, physics.fullSwipeForSpin, 0);
@@ -62,10 +62,11 @@ function verifyServeSpinUsesRecentSwipe() {
 
   assert(events.some((event) => event.type === "serve" && event.player === 0), `serve event missing: ${JSON.stringify(events)}`);
   assert(simulation.ball.vel.z > physics.minForwardSpeed, `serve should launch forward: ${JSON.stringify(simulation.ball.vel)}`);
-  assert(simulation.ball.spin.x > physics.maxSpin * 0.92, `serve spin did not use recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
+  assert(simulation.ball.vel.x > 0, `serve launch nudge should follow recentSwipe before curve takes over: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(simulation.ball.spin.x < -physics.maxSpin * 0.92, `serve curve should break opposite recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
 }
 
-function verifyRallySpinUsesRecentSwipe() {
+function verifyRallySpinBreaksOppositeRecentSwipe() {
   const simulation = new GameSimulation();
   simulation.state.serving = false;
   simulation.state.server = 1;
@@ -76,7 +77,8 @@ function verifyRallySpinUsesRecentSwipe() {
   const events = simulation.updateFixed(fixedDt, [stillInput(), stillInput()], 4);
   assert(events.some((event) => event.type === "paddleHit" && event.player === 0), `paddleHit event missing: ${JSON.stringify(events)}`);
   assert(simulation.ball.vel.z > physics.minForwardSpeed, `rally hit should reverse toward the bot: ${JSON.stringify(simulation.ball.vel)}`);
-  assert(simulation.ball.spin.y > physics.maxSpin * 0.92, `rally hit spin did not use recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
+  assert(simulation.ball.vel.y > 0, `rally launch nudge should follow recentSwipe before curve takes over: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(simulation.ball.spin.y < -physics.maxSpin * 0.92, `rally curve should break opposite recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
 }
 
 function verifyPaddleHitPositionDoesNotAimLaunch() {
@@ -99,7 +101,7 @@ function verifyLateBreakingSpin() {
   simulation.resetBall();
   setVec2(simulation.player.recentSwipe, physics.lateSpinFullSwipe, 0);
   simulation.updateFixed(fixedDt, [{ ...stillInput(), actionPressed: true }, stillInput()], 0);
-  assert(simulation.ball.lateSpin.x > physics.maxLateSpin * 0.92, `fast serve did not buy late spin: ${JSON.stringify(simulation.ball.lateSpin)}`);
+  assert(simulation.ball.lateSpin.x < -physics.maxLateSpin * 0.92, `fast serve did not buy opposite-breaking late spin: ${JSON.stringify(simulation.ball.lateSpin)}`);
 
   for (let tick = 1; tick < Math.round((physics.lateCurveDelay * 0.75) / fixedDt); tick += 1) {
     simulation.updateFixed(fixedDt, [stillInput(), stillInput()], tick);
@@ -108,7 +110,7 @@ function verifyLateBreakingSpin() {
   for (let tick = 60; tick < 60 + Math.round(physics.lateCurveWindow / fixedDt); tick += 1) {
     simulation.updateFixed(fixedDt, [stillInput(), stillInput()], tick);
   }
-  assert(simulation.ball.vel.x > beforeLateSnapVelX + 0.08, `late spin did not add a delayed transverse snap: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(simulation.ball.vel.x < beforeLateSnapVelX - 0.08, `late spin did not add an opposite-breaking delayed transverse snap: ${JSON.stringify(simulation.ball.vel)}`);
 }
 
 function verifyMatchRules() {
@@ -149,8 +151,8 @@ function verifyPredictionIsDeterministicAndBounded() {
 
 verifyRampHelpers();
 verifyArenaBounds();
-verifyServeSpinUsesRecentSwipe();
-verifyRallySpinUsesRecentSwipe();
+verifyServeSpinBreaksOppositeRecentSwipe();
+verifyRallySpinBreaksOppositeRecentSwipe();
 verifyPaddleHitPositionDoesNotAimLaunch();
 verifyLateBreakingSpin();
 verifyMatchRules();
