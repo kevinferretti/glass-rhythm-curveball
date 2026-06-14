@@ -92,7 +92,7 @@ function verifyRallySpinBreaksOppositeRecentSwipe() {
   assert(simulation.ball.spin.y < -physics.maxSpin * 0.92, `rally curve should break opposite recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
 }
 
-function verifyPaddleHitPositionAddsAimLaunch() {
+function verifyPaddleHitPositionDoesNotAimLaunch() {
   const simulation = new GameSimulation();
   simulation.state.serving = false;
   simulation.state.server = 1;
@@ -102,10 +102,8 @@ function verifyPaddleHitPositionAddsAimLaunch() {
 
   const events = simulation.updateFixed(fixedDt, [stillInput(), stillInput()], 4);
   assert(events.some((event) => event.type === "paddleHit" && event.player === 0), `off-center paddleHit event missing: ${JSON.stringify(events)}`);
-  assert(simulation.ball.vel.x > 0.45, `off-center hit should add positive x aim: ${JSON.stringify(simulation.ball.vel)}`);
-  assert(simulation.ball.vel.y < -0.3, `off-center hit should add negative y aim: ${JSON.stringify(simulation.ball.vel)}`);
-  assert(approxEqual(simulation.ball.spin.x, 0), `off-center no-swipe hit should not add x spin: ${JSON.stringify(simulation.ball.spin)}`);
-  assert(approxEqual(simulation.ball.spin.y, 0), `off-center no-swipe hit should not add y spin: ${JSON.stringify(simulation.ball.spin)}`);
+  assert(approxEqual(simulation.ball.vel.x, 0), `off-center hit should not add x aim: ${JSON.stringify(simulation.ball.vel)}`);
+  assert(approxEqual(simulation.ball.vel.y, 0), `off-center hit should not add y aim: ${JSON.stringify(simulation.ball.vel)}`);
   assert(simulation.ball.vel.z > physics.minForwardSpeed, `off-center hit should still reverse forward: ${JSON.stringify(simulation.ball.vel)}`);
 }
 
@@ -183,7 +181,7 @@ verifyArenaBounds();
 verifyServeSpinBreaksOppositeRecentSwipe();
 verifyGentleSwipeBuysReadableCurve();
 verifyRallySpinBreaksOppositeRecentSwipe();
-verifyPaddleHitPositionAddsAimLaunch();
+verifyPaddleHitPositionDoesNotAimLaunch();
 verifyScoreEventCarriesBackWallImpact();
 verifyLateBreakingSpin();
 verifyMatchRules();

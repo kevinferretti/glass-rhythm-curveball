@@ -4,7 +4,6 @@ const humanPaddleResponse = Object.freeze({
 
 const deterministicBotPaddleResponse = Object.freeze({
   maxAcceleration: 260,
-  contactAimScale: 0,
 });
 
 export const arena = {
@@ -27,7 +26,7 @@ export const paddles = {
 
 export const physics = {
   baseSpeed: 10.4,
-  aimStrength: 1.9,
+  aimStrength: 3.15,
   swipeLaunchInfluence: 0.42,
   minSwipeForSpin: 0.9,
   fullSwipeForSpin: 12.4,
