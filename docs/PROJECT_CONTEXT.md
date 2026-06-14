@@ -50,7 +50,7 @@ Durable project knowledge for future contributors and agents.
   * `PaddleState.recentSwipe` is the shared smoothed velocity signal for both serves and rally hits, so rally spin does not depend on one 120 Hz tick lining up with a pointer event.
   * Touch control queues serve actions on touch release instead of touch press, allowing touch flicks to build `recentSwipe` before the serve. Mouse and pen clicks still queue the action on press.
 * Ball spin has two deterministic channels:
-  * `BallState.spin` is the readable early curve channel and decays as before. Current tuning reaches full early spin at `15` swipe speed, allows up to `4.8` spin, and uses stronger early acceleration so flicks visibly bend the ball without paddle-face aim.
+  * `BallState.spin` is the readable early curve channel and decays as before. Current tuning starts building spin at `0.9` swipe speed, reaches full early spin at `12.4`, allows up to `4.8` spin, and uses stronger low-end acceleration so smaller moves visibly bend the ball without paddle-face aim.
   * Swipe-derived curve breaks opposite the paddle brush direction. The small launch nudge still follows the swipe, but `BallState.spin` and `BallState.lateSpin` store the opposite-breaking curve direction so curveballs feel like they hook back after contact.
   * `BallState.lateSpin` is set by faster swipes beginning at `8.8` swipe speed, reaches full late spin at `16`, applies a much stronger delayed curve envelope, decays separately, and is included in snapshots/events so local, server-authoritative, and P2P prediction stay aligned.
   * `physics.maxTransverseSpeed` is `10.2`, high enough for stronger swipe curve to stay visible instead of immediately flattening against the old cap.

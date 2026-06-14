@@ -66,6 +66,17 @@ function verifyServeSpinBreaksOppositeRecentSwipe() {
   assert(simulation.ball.spin.x < -physics.maxSpin * 0.92, `serve curve should break opposite recentSwipe: ${JSON.stringify(simulation.ball.spin)}`);
 }
 
+function verifyGentleSwipeBuysReadableCurve() {
+  const simulation = new GameSimulation();
+  simulation.resetBall();
+  setVec2(simulation.player.recentSwipe, 4, 0);
+  simulation.updateFixed(fixedDt, [{ ...stillInput(), actionPressed: true }, stillInput()], 0);
+
+  assert(simulation.ball.spin.x < -physics.maxSpin * 0.15, `gentle swipe should buy readable curve: ${JSON.stringify(simulation.ball.spin)}`);
+  assert(simulation.ball.spin.x > -physics.maxSpin * 0.45, `gentle swipe should not feel like a full flick: ${JSON.stringify(simulation.ball.spin)}`);
+  assert(Math.abs(simulation.ball.lateSpin.x) < 0.001, `gentle swipe should not buy late snap: ${JSON.stringify(simulation.ball.lateSpin)}`);
+}
+
 function verifyRallySpinBreaksOppositeRecentSwipe() {
   const simulation = new GameSimulation();
   simulation.state.serving = false;
@@ -152,6 +163,7 @@ function verifyPredictionIsDeterministicAndBounded() {
 verifyRampHelpers();
 verifyArenaBounds();
 verifyServeSpinBreaksOppositeRecentSwipe();
+verifyGentleSwipeBuysReadableCurve();
 verifyRallySpinBreaksOppositeRecentSwipe();
 verifyPaddleHitPositionDoesNotAimLaunch();
 verifyLateBreakingSpin();
