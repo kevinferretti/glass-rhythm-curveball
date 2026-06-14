@@ -25,6 +25,17 @@ type PaddleVisual = {
   group: THREE.Group;
   fill: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshPhysicalMaterial>;
   rim: THREE.LineSegments<THREE.EdgesGeometry<THREE.PlaneGeometry>, THREE.LineBasicMaterial>;
+  grid: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  cellLights: PaddleCellLight[];
+  baseColor: THREE.Color;
+  size: number;
+};
+
+type PaddleCellLight = {
+  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  material: THREE.MeshBasicMaterial;
+  timer: number;
+  peakOpacity: number;
 };
 
 const maxTrailPoints = 38;
@@ -38,6 +49,8 @@ const arenaDepthFrameCount = 8;
 const arenaInnerFrameOpacity = 0.24;
 const arenaCornerRailOpacity = 0.48;
 const arenaRailThickness = 0.058;
+const paddleGridDivisions = 4;
+const paddleCellFlashDuration = 0.26;
 
 type TrailPoint = {
   x: number;
@@ -341,7 +354,7 @@ export class GameScene {
       } else if (event.type === "serve") {
         this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, 0.3, 0.024);
       } else if (event.type === "paddleHit") {
-        this.makePulse(event.ball.pos.z, event.player === 0 ? colors.cyan : colors.amber, 3.4, 0.24);
+        this.flashPaddleCell(event.player === 0 ? this.playerPaddle : this.botPaddle, event.ball.pos.x, event.ball.pos.y, event.player === this.localPlayer ? 0.52 : 0.42);
         this.registerImpact(event.ball.pos.x, event.ball.pos.y, event.ball.pos.z, event.player === this.localPlayer ? 0.58 : 0.4, 0.034);
         if (event.player === this.localPlayer) {
           this.vibrate(12);
@@ -426,8 +439,8 @@ export class GameScene {
     this.ballSquash = THREE.MathUtils.lerp(this.ballSquash, 0, 1 - Math.exp(-12 * dt));
     this.scoreFlash = THREE.MathUtils.lerp(this.scoreFlash, 0, 1 - Math.exp(-3.8 * dt));
 
-    this.updatePaddleMesh(this.playerPaddle, context.player);
-    this.updatePaddleMesh(this.botPaddle, context.bot);
+    this.updatePaddleMesh(this.playerPaddle, context.player, dt);
+    this.updatePaddleMesh(this.botPaddle, context.bot, dt);
     this.ballMesh.position.set(displayedBall.pos.x, displayedBall.pos.y, displayedBall.pos.z);
     const localPaddle = this.getLocalPaddle(context);
     const remotePaddle = this.getRemotePaddle(context);
@@ -703,32 +716,103 @@ export class GameScene {
 
     const edge = new THREE.EdgesGeometry(new THREE.PlaneGeometry(size, size));
     const rim = new THREE.LineSegments(edge, makeLineMaterial(color, 0.98));
-    rim.position.z = 0.012;
+    rim.position.z = 0.022;
     group.add(rim);
 
-    const crossMaterial = makeLineMaterial(color, 0.44);
-    const crossGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-size / 2, 0, 0.016),
-      new THREE.Vector3(size / 2, 0, 0.016),
-      new THREE.Vector3(0, -size / 2, 0.016),
-      new THREE.Vector3(0, size / 2, 0.016),
-    ]);
-    group.add(new THREE.LineSegments(crossGeo, crossMaterial));
+    const cellLights = this.makePaddleCellLights(color, size);
+    cellLights.forEach((cell) => group.add(cell.mesh));
+
+    const grid = this.makePaddleGrid(color, size);
+    group.add(grid);
 
     this.scene.add(group);
     return {
       group,
       fill,
       rim,
+      grid,
+      cellLights,
+      baseColor: new THREE.Color(color),
+      size,
     };
   }
 
-  private updatePaddleMesh(visual: PaddleVisual, paddle: PaddleState) {
+  private makePaddleGrid(color: THREE.ColorRepresentation, size: number) {
+    const half = size / 2;
+    const cellSize = size / paddleGridDivisions;
+    const points: THREE.Vector3[] = [];
+    for (let i = 1; i < paddleGridDivisions; i += 1) {
+      const offset = -half + cellSize * i;
+      points.push(new THREE.Vector3(offset, -half, 0.018), new THREE.Vector3(offset, half, 0.018));
+      points.push(new THREE.Vector3(-half, offset, 0.018), new THREE.Vector3(half, offset, 0.018));
+    }
+
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    return new THREE.LineSegments(geometry, makeLineMaterial(color, 0.5));
+  }
+
+  private makePaddleCellLights(color: THREE.ColorRepresentation, size: number): PaddleCellLight[] {
+    const cellSize = size / paddleGridDivisions;
+    const half = size / 2;
+    const lightColor = new THREE.Color(color).lerp(colors.pearl, 0.5);
+    const lights: PaddleCellLight[] = [];
+    for (let row = 0; row < paddleGridDivisions; row += 1) {
+      for (let col = 0; col < paddleGridDivisions; col += 1) {
+        const material = new THREE.MeshBasicMaterial({
+          color: lightColor,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(cellSize * 0.88, cellSize * 0.88), material);
+        mesh.position.set(-half + cellSize * (col + 0.5), -half + cellSize * (row + 0.5), 0.014);
+        lights.push({ mesh, material, timer: 0, peakOpacity: 0 });
+      }
+    }
+    return lights;
+  }
+
+  private updatePaddleMesh(visual: PaddleVisual, paddle: PaddleState, dt: number) {
     visual.group.position.x = paddle.pos.x;
     visual.group.position.y = paddle.pos.y;
     const speedPressure = THREE.MathUtils.clamp(lengthVec2(paddle.vel) / 26, 0, 1);
     visual.fill.material.opacity = THREE.MathUtils.lerp(0.48, 0.62, speedPressure);
+    visual.rim.material.color.copy(visual.baseColor);
     visual.rim.scale.setScalar(THREE.MathUtils.lerp(1, 1.022, speedPressure));
+    visual.grid.material.color.copy(visual.baseColor);
+    visual.grid.material.opacity = THREE.MathUtils.lerp(0.42, 0.58, speedPressure);
+    this.updatePaddleCellLights(visual, dt);
+  }
+
+  private flashPaddleCell(visual: PaddleVisual, hitX: number, hitY: number, peakOpacity: number) {
+    const half = visual.size / 2;
+    const cellSize = visual.size / paddleGridDivisions;
+    const localX = THREE.MathUtils.clamp(hitX - visual.group.position.x, -half + 0.001, half - 0.001);
+    const localY = THREE.MathUtils.clamp(hitY - visual.group.position.y, -half + 0.001, half - 0.001);
+    const col = THREE.MathUtils.clamp(Math.floor((localX + half) / cellSize), 0, paddleGridDivisions - 1);
+    const row = THREE.MathUtils.clamp(Math.floor((localY + half) / cellSize), 0, paddleGridDivisions - 1);
+    const cell = visual.cellLights[row * paddleGridDivisions + col];
+    if (!cell) return;
+    cell.timer = paddleCellFlashDuration;
+    cell.peakOpacity = Math.max(cell.peakOpacity, peakOpacity);
+  }
+
+  private updatePaddleCellLights(visual: PaddleVisual, dt: number) {
+    for (const cell of visual.cellLights) {
+      if (cell.timer > 0) {
+        cell.timer = Math.max(0, cell.timer - dt);
+      }
+
+      const t = cell.timer / paddleCellFlashDuration;
+      const eased = t * t;
+      cell.material.opacity = cell.peakOpacity * eased;
+      cell.mesh.scale.setScalar(1 + eased * 0.08);
+      if (cell.timer <= 0) {
+        cell.peakOpacity = 0;
+      }
+    }
   }
 
   private updatePulses(dt: number) {
@@ -897,10 +981,13 @@ export class GameScene {
     const localVisual = this.getLocalPaddleVisual();
     const localColor = this.localPlayer === 0 ? colors.cyan : colors.amber;
     const rimMaterial = localVisual.rim.material as THREE.LineBasicMaterial;
+    const gridMaterial = localVisual.grid.material as THREE.LineBasicMaterial;
     const closePulse = timingPulse * (0.84 + Math.sin(now * 0.04) * 0.16);
     rimMaterial.color.copy(localColor).lerp(colors.pearl, closePulse);
     rimMaterial.opacity = THREE.MathUtils.lerp(0.88, 1, closePulse);
     localVisual.rim.scale.setScalar(Math.max(localVisual.rim.scale.x, 1 + closePulse * 0.055));
+    gridMaterial.color.copy(localColor).lerp(colors.pearl, closePulse * 0.7);
+    gridMaterial.opacity = Math.max(gridMaterial.opacity, THREE.MathUtils.lerp(0.48, 0.72, closePulse));
 
     localVisual.fill.material.opacity = Math.max(localVisual.fill.material.opacity, 0.52 + closePulse * 0.1);
   }
