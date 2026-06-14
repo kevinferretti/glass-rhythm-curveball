@@ -218,6 +218,8 @@ function assertOnlinePaddleFeelProfile() {
   const practice = measurePaddleStepResponse(paddles.maxSpeed, paddles.maxAcceleration);
   const online = measurePaddleStepResponse(multiplayer.onlinePracticePaddle.maxSpeed, multiplayer.onlinePracticePaddle.maxAcceleration);
   const maxTeleportLeadTicks = Math.round(networkTickRate * 0.085);
+  const maxHumanSettleTick = Math.round(networkTickRate * 0.18);
+  const minHumanSettleTick = Math.round(networkTickRate * 0.11);
   const minimumOnlineSettleTick = practice.settleTick - maxTeleportLeadTicks;
 
   if (multiplayer.onlinePracticePaddle !== multiplayer.rankedPaddle) {
@@ -228,6 +230,24 @@ function assertOnlinePaddleFeelProfile() {
   }
   if (!online.settleTick || !practice.settleTick) {
     throw new Error(`Paddle feel profile did not settle: ${JSON.stringify({ practice, online })}`);
+  }
+  if (practice.settleTick > maxHumanSettleTick || online.settleTick > maxHumanSettleTick) {
+    throw new Error(
+      `Human paddle response is slower than the responsive-feel budget: ${JSON.stringify({
+        practice,
+        online,
+        maxHumanSettleTick,
+      })}`,
+    );
+  }
+  if (practice.settleTick < minHumanSettleTick || online.settleTick < minHumanSettleTick) {
+    throw new Error(
+      `Human paddle response is too close to teleport movement: ${JSON.stringify({
+        practice,
+        online,
+        minHumanSettleTick,
+      })}`,
+    );
   }
   if (online.settleTick > practice.settleTick) {
     throw new Error(`Online paddle response is slower than practice: ${JSON.stringify({ practice, online })}`);

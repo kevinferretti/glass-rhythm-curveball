@@ -1,6 +1,10 @@
-const competitiveOnlinePaddle = Object.freeze({
+const humanPaddleResponse = Object.freeze({
   maxSpeed: 28,
   maxAcceleration: 520,
+});
+
+const deterministicBotPaddleResponse = Object.freeze({
+  maxAcceleration: 260,
 });
 
 export const arena = {
@@ -18,8 +22,8 @@ export const cameraRig = {
 export const paddles = {
   size: 2.05,
   wallInset: 0.08,
-  maxSpeed: 20,
-  maxAcceleration: 260,
+  maxSpeed: humanPaddleResponse.maxSpeed,
+  maxAcceleration: humanPaddleResponse.maxAcceleration,
 };
 
 export const physics = {
@@ -58,6 +62,7 @@ export const physics = {
 
 export const gameplay = {
   autoBotServeDelaySeconds: 0.72,
+  botPaddle: deterministicBotPaddleResponse,
   match: {
     targetScore: 7,
     winBy: 1,
@@ -91,8 +96,8 @@ export const renderQuality = {
 };
 
 export const multiplayer = {
-  onlinePracticePaddle: competitiveOnlinePaddle,
-  rankedPaddle: competitiveOnlinePaddle,
+  onlinePracticePaddle: humanPaddleResponse,
+  rankedPaddle: humanPaddleResponse,
   p2p: {
     peerConnection: {
       iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],

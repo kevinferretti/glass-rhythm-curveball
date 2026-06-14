@@ -139,7 +139,7 @@ export class GameSimulation {
       pointerActive: true,
       actionPressed: false,
       maxSpeed,
-      maxAcceleration: paddles.maxAcceleration,
+      maxAcceleration: gameplay.botPaddle.maxAcceleration,
     };
   }
 
