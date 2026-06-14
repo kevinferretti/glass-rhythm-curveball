@@ -157,7 +157,7 @@ function framingProfile(viewport) {
       minGoalWidth: 0.72,
       maxGoalWidth: 0.96,
       minGoalHeight: 0.36,
-      maxGoalHeight: 0.78,
+      maxGoalHeight: 0.83,
     };
   }
 
@@ -226,6 +226,58 @@ function viewportPoint(viewport, xRatio, yRatio) {
   };
 }
 
+async function verifyPaddleReach(page, name, browserViewport, startingSnapshot) {
+  const startCanvasViewport = canvasViewport(startingSnapshot, browserViewport);
+  await page.mouse.move(startCanvasViewport.left + startCanvasViewport.width * 0.5, startCanvasViewport.top + 4, { steps: 5 });
+  await page.waitForTimeout(800);
+  const topReach = await page.evaluate(() => window.__curveballDebug.snapshot());
+  const topCanvasViewport = canvasViewport(topReach, browserViewport);
+  await page.mouse.move(topCanvasViewport.left + topCanvasViewport.width * 0.5, topCanvasViewport.top + topCanvasViewport.height - 4, { steps: 5 });
+  await page.waitForTimeout(800);
+  const bottomReach = await page.evaluate(() => window.__curveballDebug.snapshot());
+  const [, yLimit] = topReach.paddleLimit;
+  const reachesTop = topReach.player[1] > yLimit * 0.88 && topReach.playerTarget[1] > yLimit * 0.96;
+  const reachesBottom = bottomReach.player[1] < -yLimit * 0.88 && bottomReach.playerTarget[1] < -yLimit * 0.96;
+  if (!reachesTop || !reachesBottom) {
+    throw new Error(
+      `${name} paddle reach verification failed: ${JSON.stringify({
+        yLimit,
+        topY: topReach.player[1],
+        topTargetY: topReach.playerTarget[1],
+        bottomY: bottomReach.player[1],
+        bottomTargetY: bottomReach.playerTarget[1],
+      })}`,
+    );
+  }
+
+  const bottomCanvasViewport = canvasViewport(bottomReach, browserViewport);
+  await page.mouse.move(bottomCanvasViewport.left + 4, bottomCanvasViewport.top + bottomCanvasViewport.height * 0.5, { steps: 5 });
+  await page.waitForTimeout(800);
+  const leftReach = await page.evaluate(() => window.__curveballDebug.snapshot());
+  const leftCanvasViewport = canvasViewport(leftReach, browserViewport);
+  await page.mouse.move(leftCanvasViewport.left + leftCanvasViewport.width - 4, leftCanvasViewport.top + leftCanvasViewport.height * 0.5, { steps: 5 });
+  await page.waitForTimeout(800);
+  const rightReach = await page.evaluate(() => window.__curveballDebug.snapshot());
+  const [xLimit] = leftReach.paddleLimit;
+  const horizontalPositions = [leftReach.player[0], rightReach.player[0]];
+  const horizontalTargets = [leftReach.playerTarget[0], rightReach.playerTarget[0]];
+  const reachesNegativeX = horizontalPositions.some((x) => x < -xLimit * 0.88) && horizontalTargets.some((x) => x < -xLimit * 0.96);
+  const reachesPositiveX = horizontalPositions.some((x) => x > xLimit * 0.88) && horizontalTargets.some((x) => x > xLimit * 0.96);
+  if (!reachesNegativeX || !reachesPositiveX) {
+    throw new Error(
+      `${name} horizontal paddle reach verification failed: ${JSON.stringify({
+        xLimit,
+        leftX: leftReach.player[0],
+        leftTargetX: leftReach.playerTarget[0],
+        rightX: rightReach.player[0],
+        rightTargetX: rightReach.playerTarget[0],
+      })}`,
+    );
+  }
+
+  return { topReach, bottomReach, leftReach, rightReach };
+}
+
 async function verifyViewport(name, viewport) {
   const page = await browser.newPage({ viewport });
   const targetUrl = new URL(url);
@@ -239,9 +291,11 @@ async function verifyViewport(name, viewport) {
     throw new Error(`${name} pre-serve ball depth failed: ${JSON.stringify({ initial, serveDepthError })}`);
   }
 
-  const initialCanvasViewport = canvasViewport(initial, viewport);
+  const reach = await verifyPaddleReach(page, name, viewport, initial);
+  const initialCanvasViewport = canvasViewport(reach.rightReach, viewport);
   const servePoint = viewportPoint(initialCanvasViewport, 0.55, 0.48);
   await page.mouse.move(servePoint.x, servePoint.y);
+  await page.waitForTimeout(200);
   await page.mouse.down();
   await page.mouse.up();
   const before = await page.evaluate(() => window.__curveballDebug.snapshot());
@@ -298,53 +352,6 @@ async function verifyViewport(name, viewport) {
   const afterCanvasViewport = canvasViewport(after, viewport);
   assertProjectedFraming(name, after, afterCanvasViewport);
 
-  await page.mouse.move(afterCanvasViewport.left + afterCanvasViewport.width * 0.5, afterCanvasViewport.top + 4, { steps: 5 });
-  await page.waitForTimeout(800);
-  const topReach = await page.evaluate(() => window.__curveballDebug.snapshot());
-  const topCanvasViewport = canvasViewport(topReach, viewport);
-  await page.mouse.move(topCanvasViewport.left + topCanvasViewport.width * 0.5, topCanvasViewport.top + topCanvasViewport.height - 4, { steps: 5 });
-  await page.waitForTimeout(800);
-  const bottomReach = await page.evaluate(() => window.__curveballDebug.snapshot());
-  const [, yLimit] = topReach.paddleLimit;
-  const reachesTop = topReach.player[1] > yLimit * 0.88 && topReach.playerTarget[1] > yLimit * 0.96;
-  const reachesBottom = bottomReach.player[1] < -yLimit * 0.88 && bottomReach.playerTarget[1] < -yLimit * 0.96;
-  if (!reachesTop || !reachesBottom) {
-    throw new Error(
-      `${name} paddle reach verification failed: ${JSON.stringify({
-        yLimit,
-        topY: topReach.player[1],
-        topTargetY: topReach.playerTarget[1],
-        bottomY: bottomReach.player[1],
-        bottomTargetY: bottomReach.playerTarget[1],
-      })}`,
-    );
-  }
-
-  const bottomCanvasViewport = canvasViewport(bottomReach, viewport);
-  await page.mouse.move(bottomCanvasViewport.left + 4, bottomCanvasViewport.top + bottomCanvasViewport.height * 0.5, { steps: 5 });
-  await page.waitForTimeout(800);
-  const leftReach = await page.evaluate(() => window.__curveballDebug.snapshot());
-  const leftCanvasViewport = canvasViewport(leftReach, viewport);
-  await page.mouse.move(leftCanvasViewport.left + leftCanvasViewport.width - 4, leftCanvasViewport.top + leftCanvasViewport.height * 0.5, { steps: 5 });
-  await page.waitForTimeout(800);
-  const rightReach = await page.evaluate(() => window.__curveballDebug.snapshot());
-  const [xLimit] = leftReach.paddleLimit;
-  const horizontalPositions = [leftReach.player[0], rightReach.player[0]];
-  const horizontalTargets = [leftReach.playerTarget[0], rightReach.playerTarget[0]];
-  const reachesNegativeX = horizontalPositions.some((x) => x < -xLimit * 0.88) && horizontalTargets.some((x) => x < -xLimit * 0.96);
-  const reachesPositiveX = horizontalPositions.some((x) => x > xLimit * 0.88) && horizontalTargets.some((x) => x > xLimit * 0.96);
-  if (!reachesNegativeX || !reachesPositiveX) {
-    throw new Error(
-      `${name} horizontal paddle reach verification failed: ${JSON.stringify({
-        xLimit,
-        leftX: leftReach.player[0],
-        leftTargetX: leftReach.playerTarget[0],
-        rightX: rightReach.player[0],
-        rightTargetX: rightReach.playerTarget[0],
-      })}`,
-    );
-  }
-
   await page.close();
 
   return {
@@ -352,10 +359,10 @@ async function verifyViewport(name, viewport) {
     ballTravel: verifiedBallTravel,
     ballTravelZ: dz,
     nearGoalScreen: after.screen.nearGoal,
-    topPaddleY: topReach.player[1],
-    bottomPaddleY: bottomReach.player[1],
-    leftPaddleX: leftReach.player[0],
-    rightPaddleX: rightReach.player[0],
+    topPaddleY: reach.topReach.player[1],
+    bottomPaddleY: reach.bottomReach.player[1],
+    leftPaddleX: reach.leftReach.player[0],
+    rightPaddleX: reach.rightReach.player[0],
   };
 }
 

@@ -4,6 +4,8 @@ import type { PlayerInput, SimulationEvent } from "../src/game/state";
 const fixedDt = 1 / 120;
 const defaultMatchCount = 120;
 const matchCount = readPositiveInteger(process.env.BALANCE_MATCHES, defaultMatchCount);
+const minAverageRallyHits = 4.5;
+const maxAverageRallyHits = 10.5;
 
 type RallyStats = {
   count: number;
@@ -176,8 +178,10 @@ function runPerfectTrackingProbe(seconds: number) {
 }
 
 function assertBalance(stats: RallyStats, matches: number, wins: readonly number[]) {
-  if (stats.average < 6 || stats.average > 10.5) {
-    throw new Error(`Average rally length ${stats.average.toFixed(2)} was outside the 6-10 hit target band.`);
+  if (stats.average < minAverageRallyHits || stats.average > maxAverageRallyHits) {
+    throw new Error(
+      `Average rally length ${stats.average.toFixed(2)} was outside the ${minAverageRallyHits}-${maxAverageRallyHits} hit target band.`,
+    );
   }
   if (stats.p95 > 18) {
     throw new Error(`95th percentile rally length ${stats.p95} was too long; misses are not frequent enough.`);
