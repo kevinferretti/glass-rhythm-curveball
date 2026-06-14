@@ -45,8 +45,9 @@ Durable project knowledge for future contributors and agents.
   * `PaddleState.recentSwipe` is the shared smoothed velocity signal for both serves and rally hits, so rally spin does not depend on one 120 Hz tick lining up with a pointer event.
   * Touch control queues serve actions on touch release instead of touch press, allowing touch flicks to build `recentSwipe` before the serve. Mouse and pen clicks still queue the action on press.
 * Ball spin has two deterministic channels:
-  * `BallState.spin` is the readable early curve channel and decays as before.
-  * `BallState.lateSpin` is set only by faster swipes, applies a delayed curve envelope, decays separately, and is included in snapshots/events so local, server-authoritative, and P2P prediction stay aligned.
+  * `BallState.spin` is the readable early curve channel and decays as before. Current tuning reaches full early spin at `15` swipe speed, allows up to `4.8` spin, and uses stronger early acceleration so flicks visibly bend the ball without paddle-face aim.
+  * `BallState.lateSpin` is set by faster swipes beginning at `8.8` swipe speed, reaches full late spin at `16`, applies a much stronger delayed curve envelope, decays separately, and is included in snapshots/events so local, server-authoritative, and P2P prediction stay aligned.
+  * `physics.maxTransverseSpeed` is `10.2`, high enough for stronger swipe curve to stay visible instead of immediately flattening against the old cap.
   * Paddle face position no longer adds outgoing x/y aim on hits. The face position still decides hit/miss and visual contact cell, while swipe-derived spin remains the source of intentional curve.
   * Wall bounds transform both spin channels, and bot trajectory prediction replays both channels.
 * Match-ending rules are explicit in `src/game/matchRules.ts`.
