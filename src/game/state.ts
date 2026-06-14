@@ -20,6 +20,7 @@ export type PaddleState = {
   vel: Vec2;
   recentSwipe: Vec2;
   target: Vec2;
+  contactAimScale: number;
   size: number;
   z: number;
 };
@@ -49,6 +50,7 @@ export type PlayerInput = {
   responseRate?: number;
   maxSpeed?: number;
   maxAcceleration?: number;
+  contactAimScale?: number;
 };
 
 export type BallSnapshot = {
@@ -75,6 +77,7 @@ export function createPaddleState(z: number): PaddleState {
     vel: vec2(),
     recentSwipe: vec2(),
     target: vec2(),
+    contactAimScale: 1,
     size: paddles.size,
     z,
   };
@@ -164,6 +167,7 @@ function clonePaddleState(paddle: PaddleState): PaddleState {
     vel: cloneVec2(paddle.vel),
     recentSwipe: cloneVec2(paddle.recentSwipe),
     target: cloneVec2(paddle.target),
+    contactAimScale: paddle.contactAimScale,
     size: paddle.size,
     z: paddle.z,
   };
@@ -175,6 +179,7 @@ function copyPaddleStateInto(target: PaddleState, source: PaddleState) {
   copyVec2(target.vel, source.vel);
   copyVec2(target.recentSwipe, source.recentSwipe);
   copyVec2(target.target, source.target);
+  target.contactAimScale = source.contactAimScale;
   target.size = source.size;
   target.z = source.z;
 }

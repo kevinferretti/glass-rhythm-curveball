@@ -26,6 +26,7 @@ export function clonePlayerInput(input: PlayerInput): PlayerInput {
     responseRate: input.responseRate,
     maxSpeed: input.maxSpeed,
     maxAcceleration: input.maxAcceleration,
+    contactAimScale: input.contactAimScale,
   };
 }
 
@@ -35,6 +36,7 @@ export function withOnlinePaddleResponse(input: PlayerInput): PlayerInput {
     responseRate: multiplayer.onlinePracticePaddle.responseRate,
     maxSpeed: undefined,
     maxAcceleration: undefined,
+    contactAimScale: 1,
   };
 }
 
@@ -56,6 +58,7 @@ export function consumeQueuedPlayerInput(input: QueuedPlayerInput): PlayerInput 
     pointerActive: input.pointerActive,
     actionPressed: input.actionQueued,
     responseRate: multiplayer.onlinePracticePaddle.responseRate,
+    contactAimScale: 1,
   };
   input.actionQueued = false;
   return tickInput;

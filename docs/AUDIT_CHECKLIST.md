@@ -35,7 +35,7 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 - [x] Replace rally-hit instantaneous tick velocity with a smoothed swipe signal.
   Problem: rally hits pass instantaneous paddle velocity into launch, but pointer events arrive around 60 Hz while the simulation runs at 120 Hz, so spin alternates between about 2x real swipe speed and zero.
   Acceptance: rally hits use a continuous or recent-smoothed velocity path comparable to serve spin, and normal mouse swipes register consistently.
-  Acceptance note: rally `paddleHit` launches now use `paddle.recentSwipe`; `recentSwipe` is attack-smoothed and decays over time instead of depending on a single simulation tick.
+  Acceptance note: rally `paddleHit` launches now use paddle-face contact for baseline return angle plus `paddle.recentSwipe` for flick spin; `recentSwipe` is attack-smoothed and decays over time instead of depending on a single simulation tick.
 
 - [x] Preserve or improve serve spin while fixing rally spin.
   Problem: serves already use `recentSwipe`, so the fix should avoid regressing the reliable serve path.
@@ -102,7 +102,7 @@ The foundation is strong: module boundaries are clean, the simulation uses a fix
 - [x] Add focused tests for pure physics helpers.
   Problem: physics helpers are pure enough to test, but there are no unit tests.
   Acceptance: critical collision, launch, spin, and prediction behavior has deterministic test coverage.
-  Acceptance note: `npm run verify:physics` covers `smoothRamp`, corner detection, wall clamping/bounce pulse coordinates, serve and rally launch spin from `recentSwipe`, and deterministic bounded bot prediction.
+  Acceptance note: `npm run verify:physics` covers `smoothRamp`, corner detection, wall clamping/bounce pulse coordinates, serve and rally launch spin from `recentSwipe`, paddle-face aim on off-center hits, and deterministic bounded bot prediction.
 
 - [x] Add win-by-2 match rules if ranked scoring needs it.
   Problem: competitive match structure currently lacks win-by-2.

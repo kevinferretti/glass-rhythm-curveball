@@ -30,7 +30,7 @@ import {
   vec2,
 } from "./vector";
 import { matchWinner } from "./matchRules";
-import { applyArenaBounds, clampTransverseVelocity, lateCurveEnvelope, smoothRamp } from "./physics";
+import { applyArenaBounds, clampTransverseVelocity, cornerFactor, lateCurveEnvelope, smoothRamp } from "./physics";
 
 const botTickSeconds = 1 / 120;
 
@@ -144,6 +144,7 @@ export class GameSimulation {
       actionPressed: false,
       maxSpeed,
       maxAcceleration: gameplay.botPaddle.maxAcceleration,
+      contactAimScale: gameplay.botPaddle.contactAimScale,
     };
   }
 
@@ -259,7 +260,12 @@ export class GameSimulation {
     this.resetBallInto(events);
   }
 
-  private launchBall(outgoingDirection: ServerDirection, swipe: { x: number; y: number }, basePace: number) {
+  private launchBall(
+    outgoingDirection: ServerDirection,
+    swipe: { x: number; y: number },
+    basePace: number,
+    aim = vec2(0, 0),
+  ) {
     const rawSwipe = cloneVec2(swipe);
     const rawSwipeSpeed = lengthVec2(rawSwipe);
     const swipeSpeed = Math.min(rawSwipeSpeed, physics.maxSwipeForSpin);
@@ -267,7 +273,10 @@ export class GameSimulation {
     const lateSpinPower = smoothRamp(swipeSpeed, physics.lateSpinStartSwipe, physics.lateSpinFullSwipe);
     const swipeDirection = rawSwipeSpeed > 0.001 ? normalizeVec2(rawSwipe) : vec2(0, 0);
     const curveDirection = vec2(-swipeDirection.x, -swipeDirection.y);
-    const launch = vec2(swipeDirection.x * spinPower * physics.swipeLaunchInfluence, swipeDirection.y * spinPower * physics.swipeLaunchInfluence);
+    const launch = vec2(
+      aim.x + swipeDirection.x * spinPower * physics.swipeLaunchInfluence,
+      aim.y + swipeDirection.y * spinPower * physics.swipeLaunchInfluence,
+    );
     clampLengthVec2(launch, 0, physics.maxTransverseSpeed);
 
     const pace = clamp(basePace + spinPower * 0.9, physics.minForwardSpeed, physics.maxPace);
@@ -290,7 +299,8 @@ export class GameSimulation {
       return;
     }
 
-    this.launchBall(outgoingDirection, paddle.recentSwipe, lengthVec3(this.ball.vel) + 0.34 + this.state.rally * 0.055);
+    const contactAim = this.getPaddleContactAim(dx, dy, half, paddle.contactAimScale);
+    this.launchBall(outgoingDirection, paddle.recentSwipe, lengthVec3(this.ball.vel) + 0.34 + this.state.rally * 0.055, contactAim);
     this.advanceShot();
     this.state.rally += 1;
     events.push({ type: "paddleHit", player, direction: outgoingDirection, ball: cloneBallSnapshot(this.ball) });
@@ -345,10 +355,19 @@ export class GameSimulation {
     }
   }
 
+  private getPaddleContactAim(dx: number, dy: number, half: number, contactAimScale: number) {
+    const contactX = clamp(dx / half, -1, 1);
+    const contactY = clamp(dy / half, -1, 1);
+    const cornerSoftening = cornerFactor(contactX, contactY, physics.cornerAimSofteningStart);
+    const aimScale = physics.aimStrength * contactAimScale * lerp(1, physics.cornerAimDamping, cornerSoftening);
+    return vec2(contactX * aimScale, contactY * aimScale);
+  }
+
   private updatePaddle(paddle: PaddleState, input: PlayerInput, dt: number) {
     copyVec2(paddle.prev, paddle.pos);
     const [limitX, limitY] = this.getPaddleLimit(paddle);
     setVec2(paddle.target, clamp(input.targetX, -limitX, limitX), clamp(input.targetY, -limitY, limitY));
+    paddle.contactAimScale = Number.isFinite(input.contactAimScale) ? clamp(input.contactAimScale ?? 1, 0, 1) : 1;
 
     const diff = subVec2(vec2(), paddle.target, paddle.pos);
     const distance = lengthVec2(diff);
