@@ -44,7 +44,7 @@ Interpolation delay:
 Remote sample count:
 Last correction:
 Max correction:
-Hard corrections (should usually stay 0; corrections above 1.62 units snap):
+Hard corrections (should usually stay 0; corrections above 1.46 units snap):
 Held snapshots:
 Stale packets:
 Deduped predicted events:

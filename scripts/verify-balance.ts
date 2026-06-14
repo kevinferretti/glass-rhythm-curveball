@@ -4,7 +4,7 @@ import type { PlayerInput, SimulationEvent } from "../src/game/state";
 const fixedDt = 1 / 120;
 const defaultMatchCount = 120;
 const matchCount = readPositiveInteger(process.env.BALANCE_MATCHES, defaultMatchCount);
-const minAverageRallyHits = 4.5;
+const minAverageRallyHits = 4;
 const maxAverageRallyHits = 10.5;
 
 type RallyStats = {

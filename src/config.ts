@@ -54,7 +54,7 @@ export const cameraRig = {
 };
 
 export const paddles = {
-  size: 1.5,
+  size: 1.35,
   wallInset: 0.08,
   responseRate: humanPaddleResponse.responseRate,
 };
@@ -195,7 +195,7 @@ export const multiplayer = {
     largeDistance: 1.6,
     minBlendSeconds: 0.075,
     maxBlendSeconds: 0.16,
-    hardSnapDistance: 1.62,
+    hardSnapDistance: 1.46,
   },
   reconnectGraceMs: 30_000,
   reconnectBaseDelayMs: 450,
