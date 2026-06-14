@@ -1,6 +1,6 @@
 const humanPaddleResponse = Object.freeze({
-  maxSpeed: 28,
-  maxAcceleration: 520,
+  maxSpeed: 36,
+  maxAcceleration: 840,
 });
 
 const deterministicBotPaddleResponse = Object.freeze({

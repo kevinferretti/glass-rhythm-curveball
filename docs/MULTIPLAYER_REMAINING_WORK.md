@@ -54,13 +54,13 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Add a simple manual test script for solo bot mode: open URL, serve, move aggressively, observe debug values, note feel.
   See `docs/NETWORK_FEEL_MANUAL_TEST.md`.
 - [x] Tune online paddle speed and acceleration using solo bot mode until local control feels close to practice mode.
-  Human online paddles now use `28` max speed and `520` max acceleration, while solo online bot rooms keep the deterministic bot's practice-mode movement profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or reverting to near-teleport caps.
+  Human online paddles now use `36` max speed and `840` max acceleration, while solo online bot rooms keep the deterministic bot's own target-speed and acceleration profile. `npm run verify:multiplayer` guards the online step response against becoming slower than practice or reverting to near-teleport caps.
 - [x] Tune opponent interpolation delay bounds after local control feels right.
   Opponent interpolation now uses explicit bounds: about two 30 Hz samples for low-latency paths, a nominal VPS profile under 100 ms, and a 150 ms cap for noisy paths. `npm run verify:multiplayer` guards the delay profile.
 - [x] Tune correction blending duration and hard-snap threshold after measuring real correction sizes.
   Ball correction now uses an adaptive 75-160 ms visual blend based on correction size, and corrections above `2.25` arena units hard-snap instead of hiding miss-sized divergence. `npm run verify:multiplayer` guards the policy against returning to the previous large threshold.
 - [x] Decide whether online practice and ranked should use identical paddle physicality.
-  Online practice and future ranked human paddles intentionally share the same frozen profile: `28` max speed and `520` max acceleration. `npm run verify:multiplayer` fails if those profiles split before measured play justifies a separate ranked tuning pass.
+  Online practice and future ranked human paddles intentionally share the same frozen profile: `36` max speed and `840` max acceleration. `npm run verify:multiplayer` fails if those profiles split before measured play justifies a separate ranked tuning pass.
 - [x] Compare WebSocket server RTT against WebRTC candidate-pair RTT once P2P exists.
   `?netdebug=1` now shows the existing WebSocket/server RTT beside WebRTC selected candidate-pair RTT and P2P packet jitter. Same-city public measurement still needs a manual test run.
 
