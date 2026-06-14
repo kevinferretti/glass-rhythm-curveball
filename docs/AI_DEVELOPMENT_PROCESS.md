@@ -101,7 +101,7 @@ The learning process was organized around reducing unfamiliar game-development p
   - Load/concurrent-room stress testing is not yet a dedicated artifact.
   - A final recorded demo video is not included.
   - Progression work needs to be presented honestly according to its integration status.
-- Added this learning-process document and a live demo walkthrough guide.
+- Added this learning-process document.
 
 ## Representative AI Prompts
 
@@ -201,7 +201,6 @@ Read the PRD and compare it to the current repository. Identify concrete gaps wi
 - Deployment instructions: `docs/DEPLOYMENT.md`.
 - Network manual test script: `docs/NETWORK_FEEL_MANUAL_TEST.md`.
 - Verification commands: `package.json`.
-- Demo walkthrough: `docs/DEMO_WALKTHROUGH.md`.
 
 ## Remaining Submission Notes
 
