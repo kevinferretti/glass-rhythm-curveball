@@ -64,6 +64,11 @@ Durable project knowledge for future contributors and agents.
   * Casual play currently uses first-to-7 win-by-1 to preserve existing behavior.
   * `gameplay.match.rankedWinBy` records the intended ranked win-by-2 setting for the future ranked rules pass without changing current casual/private multiplayer rooms.
   * The HUD reads `matchRuleLabel()` rather than hard-coding the score target.
+* Local ranked progression is browser-owned and intentionally separate from deterministic simulation authority.
+  * `src/progression/RankedLadder.ts` stores a local ranked ladder in `localStorage`, advances through Bronze/Silver/Gold/Prism/Apex circuits on local bot-match wins, removes one progress point on local losses, and exposes a HUD snapshot for rank/progress display.
+  * Local practice bot input reads the current ladder tier's derived bot profile, increasing reaction/spin/disguise pressure by circuit without changing server-authoritative room behavior, online casual matchmaking, or host-authoritative P2P.
+  * Online and P2P matches show the ladder as paused because full ranked accounts, server-owned ratings, ranked reconnect rules, and ranked P2P anti-cheat remain future work.
+  * `npm run verify:progression` covers rank promotion, loss progress, persistence, and ranked bot-profile derivation.
 * Default gameplay pace is owned by `physics.baseSpeed` in `src/config.ts`, and `createBallState()` copies it into the serializable ball model.
 * Local practice automatically lets the bot serve after `gameplay.autoBotServeDelaySeconds` when the bot is the serving side. This is a local practice presentation/control behavior; authoritative online bot rooms already queue server-side bot serve input inside the room tick loop.
 * The bot remains deterministic and tick-based through `GameSimulation.createBotInput(tick, player)`, which keeps practice mode available while matching the future server-authoritative input shape. The optional player argument lets headless probes run mirrored bot-vs-bot matches.

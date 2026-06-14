@@ -37,6 +37,7 @@ Deployment configuration, reverse proxy notes, and server hardening environment 
 - Paddle impact offset controls aim; paddle swipe velocity controls spin.
 - Serves and rally hits use recent smoothed paddle swipe for spin.
 - Bot opponent tracks and returns shots.
+- Local practice carries a persistent ranked ladder with circuit promotions and rank-scaled bot pressure.
 - Online mode supports two-player room create/join and solo online bot rooms over the authoritative WebSocket server with local prediction, opponent interpolation, correction blending, validated paddle movement, and short reconnect/resume.
 - Symmetric glass tunnel, depth perimeter cue, spin trail, and minimal ranked HUD.
 - Design rationale is tracked in `decisions.md`.
@@ -55,6 +56,7 @@ Core checks:
 ```bash
 npm run build
 npm run verify:simulation
+npm run verify:progression
 npm run verify:balance
 npm run verify:multiplayer
 npm run smoke:public

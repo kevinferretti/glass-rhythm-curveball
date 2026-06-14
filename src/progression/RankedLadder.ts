@@ -65,7 +65,7 @@ export class RankedLadder {
       : this.record.lastResult === "win"
         ? `STREAK ${this.record.winStreak}`
         : this.record.lastResult === "loss"
-          ? "POINT LOST"
+          ? "PROGRESS LOST"
           : "STARTING RANK";
 
     return {
