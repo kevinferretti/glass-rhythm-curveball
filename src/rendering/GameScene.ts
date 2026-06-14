@@ -29,6 +29,12 @@ type PaddleVisual = {
 
 const maxTrailPoints = 38;
 const trailPositionComponents = maxTrailPoints * 3;
+const fogDensity = 0.034;
+const bloomBaseStrength = 0.32;
+const bloomPeakStrength = 0.52;
+const bloomRadius = 0.3;
+const bloomThreshold = 0.24;
+const atmosphereOpacity = 0.16;
 
 type TrailPoint = {
   x: number;
@@ -191,7 +197,7 @@ export class GameScene {
   private localPlayer: PlayerIndex = 0;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.scene.fog = new THREE.FogExp2("#061014", 0.045);
+    this.scene.fog = new THREE.FogExp2("#061014", fogDensity);
     this.environmentTexture = makeEnvironmentTexture();
     this.scene.background = this.environmentTexture;
     this.scene.environment = this.environmentTexture;
@@ -218,7 +224,7 @@ export class GameScene {
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.46, 0.48, 0.18);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), bloomBaseStrength, bloomRadius, bloomThreshold);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
@@ -467,7 +473,7 @@ export class GameScene {
     this.rails.rotation.z = Math.sin(now * 0.00018) * 0.006;
     this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, 2.5 + spinAmount * 0.9, 1 - Math.exp(-2.8 * dt));
     this.farLight.intensity = THREE.MathUtils.lerp(this.farLight.intensity, 2.1 + paceAmount * 0.7, 1 - Math.exp(-2.8 * dt));
-    this.bloomPass.strength = THREE.MathUtils.lerp(0.46, 0.74, Math.max(this.scoreFlash, paceAmount * 0.46));
+    this.bloomPass.strength = THREE.MathUtils.lerp(bloomBaseStrength, bloomPeakStrength, Math.max(this.scoreFlash, paceAmount * 0.46));
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, localPaddle.pos.x * 0.055, 1 - Math.exp(-2.5 * dt));
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, localPaddle.pos.y * 0.055, 1 - Math.exp(-2.5 * dt));
     const side = this.localPlayer === 0 ? -1 : 1;
@@ -658,13 +664,13 @@ export class GameScene {
   }
 
   private buildAtmosphere() {
-    const nearTexture = makeRadialTexture("rgba(107, 242, 255, 0.22)", "rgba(6, 16, 20, 0)");
-    const farTexture = makeRadialTexture("rgba(255, 207, 122, 0.18)", "rgba(6, 16, 20, 0)");
+    const nearTexture = makeRadialTexture("rgba(107, 242, 255, 0.16)", "rgba(6, 16, 20, 0)");
+    const farTexture = makeRadialTexture("rgba(255, 207, 122, 0.13)", "rgba(6, 16, 20, 0)");
     const makePlane = (z: number, texture: THREE.CanvasTexture) => {
       const material = new THREE.MeshBasicMaterial({
         map: texture,
         transparent: true,
-        opacity: 0.24,
+        opacity: atmosphereOpacity,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
