@@ -179,9 +179,6 @@ function eventLooksPredicted(predictedEvents: readonly SimulationEvent[], event:
 function eventsMatch(left: SimulationEvent, right: SimulationEvent) {
   if (left.type !== right.type) return false;
 
-  if (left.type === "pulse" && right.type === "pulse") {
-    return left.color === right.color && Math.abs(left.z - right.z) < 0.35;
-  }
   if (left.type === "wallBounce" && right.type === "wallBounce") {
     return left.axis === right.axis && Math.abs(left.z - right.z) < 0.45;
   }

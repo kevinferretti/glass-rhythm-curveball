@@ -5,7 +5,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import { arena, cameraRig, paddles, physics, renderQuality } from "../config";
-import type { BallState, GameState, PaddleState, PlayerIndex, SimulationEvent, SimulationPulseColor } from "../game/state";
+import type { BallState, GameState, PaddleState, PlayerIndex, SimulationEvent } from "../game/state";
 import { lengthVec2, lengthVec3, type Vec3 } from "../game/vector";
 import type { Pulse, ScreenBounds } from "../types";
 import { colors } from "./colors";
@@ -141,13 +141,6 @@ function makeEnvironmentTexture() {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
-}
-
-function simulationColor(color: SimulationPulseColor): THREE.ColorRepresentation {
-  if (color === "cyan") return colors.cyan;
-  if (color === "amber") return colors.amber;
-  if (color === "cyanDim") return colors.cyanDim;
-  return colors.amberDim;
 }
 
 export class GameScene {
@@ -360,8 +353,6 @@ export class GameScene {
     for (const event of events) {
       if (event.type === "trailCleared") {
         this.clearTrail();
-      } else if (event.type === "pulse") {
-        this.makePulse(event.z, simulationColor(event.color), event.maxScale, event.duration);
       } else if (event.type === "wallBounce") {
         this.makeWallImpactPulse(event.x, event.y, event.z, event.axis, event.axis === "x" ? colors.cyanDim : colors.amberDim);
         this.registerImpact(event.x, event.y, event.z, 0.28, 0.02);
@@ -380,21 +371,6 @@ export class GameScene {
         this.vibrate(32);
       }
     }
-  }
-
-  makePulse(z: number, color: THREE.ColorRepresentation, maxScale = 8.7, duration = 0.78) {
-    const material = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.58,
-      side: THREE.DoubleSide,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.395, 96), material);
-    mesh.position.z = z;
-    this.scene.add(mesh);
-    this.pulses.push({ mesh, age: 0, duration, maxScale, material });
   }
 
   makeWallImpactPulse(x: number, y: number, z: number, axis: "x" | "y", color: THREE.ColorRepresentation) {

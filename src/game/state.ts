@@ -51,8 +51,6 @@ export type PlayerInput = {
   maxAcceleration?: number;
 };
 
-export type SimulationPulseColor = "cyan" | "amber" | "cyanDim" | "amberDim";
-
 export type BallSnapshot = {
   pos: Vec3;
   vel: Vec3;
@@ -63,7 +61,6 @@ export type BallSnapshot = {
 
 export type SimulationEvent =
   | { type: "trailCleared" }
-  | { type: "pulse"; z: number; color: SimulationPulseColor; maxScale: number; duration: number }
   | { type: "ballReset"; server: ServerDirection; ball: BallSnapshot }
   | { type: "serve"; player: PlayerIndex; direction: ServerDirection; ball: BallSnapshot }
   | { type: "wallBounce"; axis: "x" | "y"; x: number; y: number; z: number }

@@ -216,21 +216,12 @@ export class GameSimulation {
     this.positionBallForServe();
     this.launchBall(dir, server.recentSwipe, this.ball.baseSpeed + 0.15);
     this.advanceShot();
-    events.push(
-      {
-        type: "serve",
-        player: this.getServingPlayerIndex(),
-        direction: dir,
-        ball: cloneBallSnapshot(this.ball),
-      },
-      {
-        type: "pulse",
-        z: dir === 1 ? this.player.z : this.bot.z,
-        color: dir === 1 ? "cyan" : "amber",
-        maxScale: 6.2,
-        duration: 0.72,
-      },
-    );
+    events.push({
+      type: "serve",
+      player: this.getServingPlayerIndex(),
+      direction: dir,
+      ball: cloneBallSnapshot(this.ball),
+    });
   }
 
   private positionBallForServe() {
@@ -243,24 +234,10 @@ export class GameSimulation {
       this.state.playerScore += 1;
       this.state.lastScorer = "YOU SCORED";
       this.state.server = -1;
-      events.push({
-        type: "pulse",
-        z: this.bot.z,
-        color: "cyan",
-        maxScale: 9.6,
-        duration: 0.95,
-      });
     } else {
       this.state.botScore += 1;
       this.state.lastScorer = "BOT SCORED";
       this.state.server = 1;
-      events.push({
-        type: "pulse",
-        z: this.player.z,
-        color: "amber",
-        maxScale: 9.6,
-        duration: 0.95,
-      });
     }
 
     const scorer: PlayerIndex = playerWon ? 0 : 1;
