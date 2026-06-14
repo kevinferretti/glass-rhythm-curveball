@@ -6,6 +6,41 @@ const deterministicBotPaddleResponse = Object.freeze({
   maxAcceleration: 260,
 });
 
+export type BotProfileKey = "striker" | "counter";
+
+export type BotProfile = {
+  aggression: number;
+  reaction: number;
+  spinIntent: number;
+  disguise: number;
+};
+
+export type RankedLadderTier = {
+  id: string;
+  label: string;
+  shortLabel: string;
+  requiredWins: number;
+  botProfile: BotProfileKey;
+  reactionScale: number;
+  spinScale: number;
+  disguiseBonus: number;
+};
+
+const botProfiles: Record<BotProfileKey, BotProfile> = {
+  striker: {
+    aggression: 0.78,
+    reaction: 1.07,
+    spinIntent: 0.9,
+    disguise: 0.2,
+  },
+  counter: {
+    aggression: 0.56,
+    reaction: 0.98,
+    spinIntent: 0.44,
+    disguise: 0.15,
+  },
+};
+
 export const arena = {
   width: 5,
   height: 5,
@@ -66,19 +101,61 @@ export const gameplay = {
     winBy: 1,
     rankedWinBy: 2,
   },
-  botProfiles: {
-    striker: {
-      aggression: 0.78,
-      reaction: 1.07,
-      spinIntent: 0.9,
-      disguise: 0.2,
-    },
-    counter: {
-      aggression: 0.56,
-      reaction: 0.98,
-      spinIntent: 0.44,
-      disguise: 0.15,
-    },
+  botProfiles,
+  rankedLadder: {
+    storageKey: "glass-rhythm-curveball:ranked-ladder:v1",
+    tiers: [
+      {
+        id: "bronze",
+        label: "Bronze Circuit",
+        shortLabel: "BRONZE",
+        requiredWins: 2,
+        botProfile: "counter",
+        reactionScale: 0.92,
+        spinScale: 0.74,
+        disguiseBonus: -0.03,
+      },
+      {
+        id: "silver",
+        label: "Silver Circuit",
+        shortLabel: "SILVER",
+        requiredWins: 3,
+        botProfile: "counter",
+        reactionScale: 1,
+        spinScale: 0.9,
+        disguiseBonus: 0,
+      },
+      {
+        id: "gold",
+        label: "Gold Circuit",
+        shortLabel: "GOLD",
+        requiredWins: 3,
+        botProfile: "striker",
+        reactionScale: 1,
+        spinScale: 0.94,
+        disguiseBonus: 0,
+      },
+      {
+        id: "prism",
+        label: "Prism Circuit",
+        shortLabel: "PRISM",
+        requiredWins: 4,
+        botProfile: "striker",
+        reactionScale: 1.06,
+        spinScale: 1.06,
+        disguiseBonus: 0.03,
+      },
+      {
+        id: "apex",
+        label: "Apex Circuit",
+        shortLabel: "APEX",
+        requiredWins: 0,
+        botProfile: "striker",
+        reactionScale: 1.12,
+        spinScale: 1.16,
+        disguiseBonus: 0.05,
+      },
+    ] satisfies RankedLadderTier[],
   },
 };
 

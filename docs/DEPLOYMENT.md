@@ -1,6 +1,8 @@
 # Deployment
 
-Production should serve the Vite build as static files and run the multiplayer server as a separate Node process behind HTTPS/WSS.
+Production serves the Vite build as static files and runs the multiplayer server as a separate Node process behind HTTPS/WSS.
+
+The OVH demo deployment is published at `https://curveball.demos.kevinferretti.com`.
 
 ## Build And Start
 
@@ -11,6 +13,29 @@ npm start
 ```
 
 `npm start` runs only the multiplayer server. It does not start the Vite dev server.
+
+## OVH Docker Deployment
+
+The OVH deployment uses two containers on the external `edge-proxy` Docker network:
+
+- `glass-rhythm-curveball-web:80` serves the built Vite app through Caddy.
+- `glass-rhythm-curveball-server:8787` serves `/healthz` and `/multiplayer`.
+
+Deploy from the OVH host with:
+
+```bash
+bash scripts/deploy-ovh.sh
+```
+
+The script packages the current working tree into `/opt/glass-rhythm-curveball/releases/<release>`, updates `/opt/glass-rhythm-curveball/current`, builds both Docker targets, waits for container healthchecks, and keeps recent releases. It intentionally warns when deploying uncommitted changes.
+
+The public route is owned by the `ovh-edge-proxy` repository:
+
+```text
+curveball.demos.kevinferretti.com /healthz      -> glass-rhythm-curveball-server:8787
+curveball.demos.kevinferretti.com /multiplayer  -> glass-rhythm-curveball-server:8787
+curveball.demos.kevinferretti.com /*            -> glass-rhythm-curveball-web:80
+```
 
 ## Environment
 
@@ -81,6 +106,15 @@ Run `npm start` under systemd, pm2, Docker, or the platform supervisor. The serv
 APP_URL=https://play.example.com/ \
 HEALTH_URL=https://play.example.com/healthz \
 WS_URL=wss://play.example.com/multiplayer \
+npm run smoke:public
+```
+
+For the OVH demo:
+
+```bash
+APP_URL=https://curveball.demos.kevinferretti.com/ \
+HEALTH_URL=https://curveball.demos.kevinferretti.com/healthz \
+WS_URL=wss://curveball.demos.kevinferretti.com/multiplayer \
 npm run smoke:public
 ```
 

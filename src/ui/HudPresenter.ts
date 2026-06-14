@@ -38,6 +38,14 @@ type HudUpdateOptions = {
     kicker: string;
     action: string;
   };
+  ladder?: {
+    modeLabel: string;
+    rankLabel: string;
+    progressLabel: string;
+    detailLabel: string;
+    meterValue: number;
+    isPaused: boolean;
+  };
 };
 
 export class HudPresenter {
@@ -60,6 +68,7 @@ export class HudPresenter {
     this.elements.spinMeter.value = Math.min(Math.max(lengthVec2(ball.spin) / physics.maxSpin, 0), 1);
     this.elements.paceMeter.value = Math.min(Math.max((lengthVec3(ball.vel) - 8.6) / 7.4, 0), 1);
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);
+    this.updateLadder(options.ladder);
     this.updateOnlineMenu(options.onlineMenu);
     this.updateConnectionRoute(options.connectionRoute);
     this.updateMatchSummary(state, localPlayer, options.matchSummary, options.onlineMenu);
@@ -75,6 +84,18 @@ export class HudPresenter {
       this.elements.serveHintKicker.textContent = localizeLastScorer(state.lastScorer, localPlayer) ?? "MOVE THE SQUARE PADDLE";
       this.elements.serveHintAction.textContent = localPlayerServes(state.server, localPlayer) ? "CLICK TO SERVE" : "OPPONENT SERVING";
     }
+  }
+
+  private updateLadder(ladder: HudUpdateOptions["ladder"]) {
+    this.elements.ladderPanel.classList.toggle("is-hidden", !ladder);
+    this.elements.ladderPanel.classList.toggle("is-paused", Boolean(ladder?.isPaused));
+    if (!ladder) return;
+
+    this.elements.ladderMode.textContent = ladder.modeLabel;
+    this.elements.ladderRank.textContent = ladder.rankLabel;
+    this.elements.ladderMeter.value = Math.min(Math.max(ladder.meterValue, 0), 1);
+    this.elements.ladderProgress.textContent = ladder.progressLabel;
+    this.elements.ladderDetail.textContent = ladder.detailLabel;
   }
 
   private updateConnectionRoute(route: HudUpdateOptions["connectionRoute"]) {

@@ -10,6 +10,12 @@ export type HudElements = {
   rallyText: HTMLElement;
   spinMeter: HTMLMeterElement;
   paceMeter: HTMLMeterElement;
+  ladderPanel: HTMLElement;
+  ladderMode: HTMLElement;
+  ladderRank: HTMLElement;
+  ladderMeter: HTMLMeterElement;
+  ladderProgress: HTMLElement;
+  ladderDetail: HTMLElement;
   audioToggle: HTMLButtonElement;
   onlinePanel: HTMLElement;
   onlineModeLabel: HTMLElement;
@@ -68,6 +74,12 @@ export function getGameDom(): GameDom {
       rallyText: requiredElement<HTMLElement>("#rallyText"),
       spinMeter: requiredElement<HTMLMeterElement>("#spinMeter"),
       paceMeter: requiredElement<HTMLMeterElement>("#paceMeter"),
+      ladderPanel: requiredElement<HTMLElement>("#ladderPanel"),
+      ladderMode: requiredElement<HTMLElement>("#ladderMode"),
+      ladderRank: requiredElement<HTMLElement>("#ladderRank"),
+      ladderMeter: requiredElement<HTMLMeterElement>("#ladderMeter"),
+      ladderProgress: requiredElement<HTMLElement>("#ladderProgress"),
+      ladderDetail: requiredElement<HTMLElement>("#ladderDetail"),
       audioToggle: requiredElement<HTMLButtonElement>("#audioToggle"),
       onlinePanel: requiredElement<HTMLElement>("#onlinePanel"),
       onlineModeLabel: requiredElement<HTMLElement>("#onlineModeLabel"),

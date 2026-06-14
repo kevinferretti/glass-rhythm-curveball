@@ -1,0 +1,52 @@
+name: glass-rhythm-curveball
+
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: web
+    image: glass-rhythm-curveball-web:latest
+    restart: unless-stopped
+    expose:
+      - "80"
+    networks:
+      edge-proxy:
+        aliases:
+          - glass-rhythm-curveball-web
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: server
+    image: glass-rhythm-curveball-server:latest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "8787"
+      ALLOWED_ORIGINS: "https://curveball.demos.kevinferretti.com"
+      MATCH_RESULTS_PATH: "/app/artifacts/match-results.jsonl"
+      SUSPICIOUS_REPLAY_DIR: "/app/artifacts/suspicious-replays"
+    volumes:
+      - ${CURVEBALL_SHARED_DIR:-/opt/glass-rhythm-curveball/shared}/artifacts:/app/artifacts
+    expose:
+      - "8787"
+    networks:
+      edge-proxy:
+        aliases:
+          - glass-rhythm-curveball-server
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8787/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  edge-proxy:
+    external: true

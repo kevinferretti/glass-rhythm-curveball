@@ -31,7 +31,7 @@ async function assertFetchOk(url, label) {
 
 function waitForHello(url) {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, { headers: { Origin: new URL(appUrl).origin } });
     const timeout = setTimeout(() => {
       socket.close();
       reject(new Error(`Timed out waiting for multiplayer hello: ${url}`));

@@ -1,4 +1,4 @@
-import { arena, gameplay, paddles, physics } from "../config";
+import { arena, gameplay, paddles, physics, type BotProfile } from "../config";
 import {
   cloneBallSnapshot,
   copyGameModelInto,
@@ -104,9 +104,9 @@ export class GameSimulation {
     return events;
   }
 
-  createBotInput(tick: number, player: PlayerIndex = 1): PlayerInput {
+  createBotInput(tick: number, player: PlayerIndex = 1, botProfile: BotProfile = gameplay.botProfiles.striker): PlayerInput {
     const predicted = this.cachedPredictBallAtPaddleWall(player);
-    const profile = gameplay.botProfiles.striker;
+    const profile = botProfile;
     const calmTime = tick * botTickSeconds;
     const phase = 0;
     const calmTarget = vec2(Math.sin(calmTime * 0.42 + phase) * 0.48, Math.cos(calmTime * 0.37 + phase) * 0.48);

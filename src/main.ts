@@ -17,6 +17,7 @@ import {
   shouldUseOnlineMode,
   shouldUseP2PDirectMode,
 } from "./multiplayer/OnlineGameClient";
+import { RankedLadder } from "./progression/RankedLadder";
 import { GameScene } from "./rendering/GameScene";
 import { HudPresenter } from "./ui/HudPresenter";
 import { NetworkDebugOverlay, shouldShowNetworkDebugOverlay } from "./ui/NetworkDebugOverlay";
@@ -40,6 +41,7 @@ type MatchStats = {
 };
 
 const matchStats: MatchStats = createMatchStats();
+const rankedLadder = new RankedLadder();
 let inviteCopied = false;
 
 function createMatchStats(): MatchStats {
@@ -71,6 +73,9 @@ function trackMatchEvents(events: readonly SimulationEvent[]) {
     } else if (event.type === "matchEnd") {
       matchStats.endedAtMs = performance.now();
       matchStats.copied = false;
+      if (!onlineClient) {
+        rankedLadder.recordMatchResult(event.winner === 0);
+      }
     }
   }
 }
@@ -457,7 +462,7 @@ function frame(now: number) {
   } else {
     while (accumulator >= fixedDt && fixedSteps < maxFixedStepsPerFrame) {
       const playerInput = pointer.consumeInput();
-      const botInput = simulation.createBotInput(tick);
+      const botInput = simulation.createBotInput(tick, 1, rankedLadder.getBotProfile());
       if (!simulation.state.winner && simulation.state.serving && simulation.getServingPlayerIndex() === 1) {
         localBotServeDueTick ??= tick + autoBotServeDelayTicks;
         botInput.actionPressed = tick >= localBotServeDueTick;
@@ -507,11 +512,13 @@ function frame(now: number) {
         },
         matchPoint: isMatchPoint(),
         matchSummary: getMatchSummary(),
+        ladder: rankedLadder.getHudState(true),
       }
     : {
         serveHintOverride: offlineServeHintOverride(),
         matchPoint: isMatchPoint(),
         matchSummary: getMatchSummary(),
+        ladder: rankedLadder.getHudState(false),
       };
   hud.update(simulation.state, simulation.ball, hudOptions);
   networkDebugOverlay?.update(onlineClient?.getNetworkDebug());
