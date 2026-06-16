@@ -50,31 +50,6 @@ type ReactiveWallBar = {
   value: number;
 };
 
-type SpectatorLightBand = {
-  mesh: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
-  material: THREE.MeshBasicMaterial;
-  baseColor: THREE.Color;
-  z: number;
-  phase: number;
-  baseOpacity: number;
-  value: number;
-};
-
-type ScoreZoneLight = {
-  mesh: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
-  material: THREE.MeshBasicMaterial;
-  baseColor: THREE.Color;
-  side: -1 | 1;
-  baseOpacity: number;
-};
-
-type VenueBackdropPanel = {
-  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  material: THREE.MeshBasicMaterial;
-  baseOpacity: number;
-  pulseBias: number;
-};
-
 type SceneViewport = {
   left: number;
   top: number;
@@ -104,15 +79,6 @@ const reactiveWallMinHeight = 0.1;
 const reactiveWallMaxHeight = 1.36;
 const reactiveWallBottomMargin = 0.26;
 const silentAudioReactiveState = createSilentAudioReactiveState();
-const broadcastVenueFrameCount = 7;
-const broadcastVenueFrameExpansion = 0.72;
-const broadcastVenueFrameDepthInset = 0.46;
-const spectatorBandCount = 12;
-const spectatorBandDepthInset = 1.05;
-const scoreZoneDepthOffset = 0.11;
-const scoreZoneStripThickness = 0.18;
-const venueBackdropSideOffset = 5.15;
-const venueBackdropDeckOffset = 4.25;
 
 type TrailPoint = {
   x: number;
@@ -204,7 +170,6 @@ export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly composer: EffectComposer;
   readonly bloomPass: UnrealBloomPass;
-  readonly broadcastVenueGroup = new THREE.Group();
   readonly rails = new THREE.Group();
   readonly reactiveWallGroup = new THREE.Group();
   readonly pulses: Pulse[] = [];
@@ -212,9 +177,6 @@ export class GameScene {
   private readonly keyLight: THREE.PointLight;
   private readonly farLight: THREE.PointLight;
   private readonly environmentTexture: THREE.CanvasTexture;
-  private readonly venueBackdropPanels: VenueBackdropPanel[] = [];
-  private readonly spectatorLightBands: SpectatorLightBand[] = [];
-  private readonly scoreZoneLights: ScoreZoneLight[] = [];
   private readonly reactiveWallBars: ReactiveWallBar[] = [];
   private readonly playerPaddle: PaddleVisual;
   private readonly botPaddle: PaddleVisual;
@@ -256,7 +218,6 @@ export class GameScene {
     this.environmentTexture = makeEnvironmentTexture();
     this.scene.background = this.environmentTexture;
     this.scene.environment = this.environmentTexture;
-    this.scene.add(this.broadcastVenueGroup);
     this.scene.add(this.rails);
     this.scene.add(this.reactiveWallGroup);
 
@@ -296,7 +257,6 @@ export class GameScene {
     this.farLight.position.set(0, -2.5, 8.5);
     this.scene.add(this.farLight);
 
-    this.buildBroadcastVenue();
     this.buildArena();
     this.buildReactiveWallBars();
     this.playerPaddle = this.makePaddle(colors.cyan, -arena.wallZ + paddles.wallInset, paddles.size);
@@ -421,12 +381,6 @@ export class GameScene {
       reactiveWallBars: {
         count: this.reactiveWallBars.length,
         peak: this.reactiveWallBars.reduce((peak, bar) => Math.max(peak, bar.value), 0),
-      },
-      broadcastVenue: {
-        backdropPanels: this.venueBackdropPanels.length,
-        spectatorBands: this.spectatorLightBands.length,
-        scoreZones: this.scoreZoneLights.length,
-        peak: this.spectatorLightBands.reduce((peak, band) => Math.max(peak, band.value), 0),
       },
       viewport: { ...this.viewport },
     };
@@ -557,7 +511,6 @@ export class GameScene {
     const nearAmount = this.getBallNearAmount(displayedBall, localPaddle, remotePaddle);
     this.updateReadabilityCues(nearAmount, visualContext, now);
     this.updateReactiveWallBars(dt, audioReactive, visualContext, now);
-    this.updateBroadcastVenue(dt, audioReactive, visualContext, nearAmount, now);
     const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
     const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 6.8, 0, 1);
     const ballMaterial = this.ballMesh.material;
@@ -691,224 +644,6 @@ export class GameScene {
     const geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
     const line = new THREE.Line(geometry, makeLineMaterial(color, opacity));
     this.rails.add(line);
-  }
-
-  private colorForDepth(z: number, pearlMix = 0.28) {
-    const t = THREE.MathUtils.clamp((z + arena.wallZ) / arena.depth, 0, 1);
-    return colors.cyan.clone().lerp(colors.amber, t).lerp(colors.pearl, pearlMix);
-  }
-
-  private buildBroadcastVenue() {
-    this.broadcastVenueGroup.renderOrder = -4;
-    this.buildVenueBackdropPanels();
-    this.buildBroadcastDepthFrames();
-    this.buildScoreZoneLights();
-    this.buildSpectatorLightBands();
-  }
-
-  private buildVenueBackdropPanels() {
-    const sidePanelColor = new THREE.Color("#123137");
-    const deckPanelColor = new THREE.Color("#152b2f");
-    const farPanelColor = new THREE.Color("#0f2227");
-    const sidePanelWidth = arena.width * 0.94;
-    const sidePanelHeight = arena.height * 2.8;
-    const deckPanelWidth = arena.width * 4.6;
-    const deckPanelHeight = arena.height * 0.7;
-    const depthStops = [-arena.wallZ * 0.78, -arena.wallZ * 0.18, arena.wallZ * 0.42];
-
-    depthStops.forEach((z, index) => {
-      const depthColor = this.colorForDepth(z, 0.34).lerp(sidePanelColor, 0.55);
-      const widthScale = 1 - index * 0.08;
-      const opacity = 0.086 - index * 0.012;
-      this.makeVenueBackdropPanel(-venueBackdropSideOffset - index * 0.18, 0, z, sidePanelWidth * widthScale, sidePanelHeight, depthColor, opacity, index * 0.13);
-      this.makeVenueBackdropPanel(venueBackdropSideOffset + index * 0.18, 0, z, sidePanelWidth * widthScale, sidePanelHeight, depthColor, opacity, 0.28 + index * 0.13);
-
-      const deckColor = this.colorForDepth(z, 0.42).lerp(deckPanelColor, 0.62);
-      this.makeVenueBackdropPanel(0, -venueBackdropDeckOffset - index * 0.1, z, deckPanelWidth * (0.92 - index * 0.06), deckPanelHeight, deckColor, 0.06 - index * 0.007, 0.12 + index * 0.11);
-      this.makeVenueBackdropPanel(0, venueBackdropDeckOffset + index * 0.1, z, deckPanelWidth * (0.92 - index * 0.06), deckPanelHeight, deckColor, 0.058 - index * 0.007, 0.34 + index * 0.11);
-    });
-
-    this.makeVenueBackdropPanel(0, 0, arena.wallZ + 0.52, arena.width * 4.35, arena.height * 2.7, farPanelColor, 0.045, 0.62);
-  }
-
-  private makeVenueBackdropPanel(
-    x: number,
-    y: number,
-    z: number,
-    width: number,
-    height: number,
-    color: THREE.Color,
-    baseOpacity: number,
-    pulseBias: number,
-  ) {
-    const material = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: baseOpacity,
-      side: THREE.DoubleSide,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
-    mesh.position.set(x, y, z);
-    mesh.renderOrder = -5;
-    this.broadcastVenueGroup.add(mesh);
-    this.venueBackdropPanels.push({ mesh, material, baseOpacity, pulseBias });
-  }
-
-  private buildBroadcastDepthFrames() {
-    const hw = arena.width / 2 + broadcastVenueFrameExpansion;
-    const hh = arena.height / 2 + broadcastVenueFrameExpansion * 0.86;
-    const nearZ = -arena.wallZ + broadcastVenueFrameDepthInset;
-    const farZ = arena.wallZ - broadcastVenueFrameDepthInset;
-
-    for (let i = 0; i < broadcastVenueFrameCount; i += 1) {
-      const t = i / Math.max(broadcastVenueFrameCount - 1, 1);
-      const z = THREE.MathUtils.lerp(nearZ, farZ, t);
-      const breathingInset = Math.sin(t * Math.PI) * 0.18;
-      const frameHalfWidth = hw + breathingInset;
-      const frameHalfHeight = hh + breathingInset * 0.72;
-      const frameColor = this.colorForDepth(z, 0.42);
-      const points = [
-        new THREE.Vector3(-frameHalfWidth, -frameHalfHeight, z),
-        new THREE.Vector3(frameHalfWidth, -frameHalfHeight, z),
-        new THREE.Vector3(frameHalfWidth, -frameHalfHeight, z),
-        new THREE.Vector3(frameHalfWidth, frameHalfHeight, z),
-        new THREE.Vector3(frameHalfWidth, frameHalfHeight, z),
-        new THREE.Vector3(-frameHalfWidth, frameHalfHeight, z),
-        new THREE.Vector3(-frameHalfWidth, frameHalfHeight, z),
-        new THREE.Vector3(-frameHalfWidth, -frameHalfHeight, z),
-      ];
-      const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      const material = makeLineMaterial(frameColor, i === 0 || i === broadcastVenueFrameCount - 1 ? 0.22 : 0.12);
-      const line = new THREE.LineSegments(geometry, material);
-      line.renderOrder = -3;
-      this.broadcastVenueGroup.add(line);
-    }
-
-    const cornerColor = colors.pearl.clone().lerp(colors.cyan, 0.24);
-    const railOpacity = 0.14;
-    [-1, 1].forEach((xSign) => {
-      [-1, 1].forEach((ySign) => {
-        const geometry = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(xSign * hw, ySign * hh, nearZ),
-          new THREE.Vector3(xSign * hw, ySign * hh, farZ),
-        ]);
-        const line = new THREE.Line(geometry, makeLineMaterial(cornerColor, railOpacity));
-        line.renderOrder = -3;
-        this.broadcastVenueGroup.add(line);
-      });
-    });
-  }
-
-  private buildScoreZoneLights() {
-    const hw = arena.width / 2;
-    const hh = arena.height / 2;
-    const zDepth = 0.045;
-    const ringOutset = 0.42;
-
-    ([-1, 1] as const).forEach((side) => {
-      const color = side < 0 ? colors.cyan : colors.amber;
-      const z = side * (arena.wallZ + scoreZoneDepthOffset);
-      this.makeScoreZoneLight(0, -hh - ringOutset / 2, z, arena.width + ringOutset * 2, scoreZoneStripThickness, zDepth, color, side, 0.036);
-      this.makeScoreZoneLight(0, hh + ringOutset / 2, z, arena.width + ringOutset * 2, scoreZoneStripThickness, zDepth, color, side, 0.036);
-      this.makeScoreZoneLight(-hw - ringOutset / 2, 0, z, scoreZoneStripThickness, arena.height + ringOutset * 2, zDepth, color, side, 0.032);
-      this.makeScoreZoneLight(hw + ringOutset / 2, 0, z, scoreZoneStripThickness, arena.height + ringOutset * 2, zDepth, color, side, 0.032);
-    });
-  }
-
-  private makeScoreZoneLight(
-    x: number,
-    y: number,
-    z: number,
-    width: number,
-    height: number,
-    depth: number,
-    color: THREE.Color,
-    side: -1 | 1,
-    baseOpacity: number,
-  ) {
-    const baseColor = color.clone().lerp(colors.pearl, 0.12);
-    const material = new THREE.MeshBasicMaterial({
-      color: baseColor,
-      transparent: true,
-      opacity: baseOpacity,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
-    mesh.position.set(x, y, z);
-    mesh.renderOrder = -2;
-    this.broadcastVenueGroup.add(mesh);
-    this.scoreZoneLights.push({ mesh, material, baseColor, side, baseOpacity });
-  }
-
-  private buildSpectatorLightBands() {
-    const hw = arena.width / 2;
-    const hh = arena.height / 2;
-    const nearZ = -arena.wallZ + spectatorBandDepthInset;
-    const farZ = arena.wallZ - spectatorBandDepthInset;
-
-    ([-1, 1] as const).forEach((deckSign) => {
-      for (let row = 0; row < 2; row += 1) {
-        for (let i = 0; i < spectatorBandCount; i += 1) {
-          const t = i / Math.max(spectatorBandCount - 1, 1);
-          const z = THREE.MathUtils.lerp(nearZ, farZ, t);
-          const width = arena.width * (0.46 + ((i + row) % 4) * 0.035);
-          const x = Math.sin(i * 1.37 + row * 0.8) * 0.18;
-          const y = deckSign * (hh + 0.54 + row * 0.26);
-          const color = this.colorForDepth(z, 0.2);
-          this.makeSpectatorLightBand(x, y, z, width, 0.044, 0.07, color, row * 0.17 + t * 0.38, 0.04);
-        }
-      }
-    });
-
-    ([-1, 1] as const).forEach((side) => {
-      for (let row = 0; row < 2; row += 1) {
-        for (let i = 0; i < spectatorBandCount - 2; i += 1) {
-          const t = i / Math.max(spectatorBandCount - 3, 1);
-          const z = THREE.MathUtils.lerp(nearZ + 0.38, farZ - 0.38, t);
-          const y = THREE.MathUtils.lerp(-hh * 0.66, hh * 0.66, ((i + row * 2) % 6) / 5);
-          const x = side * (hw + 0.6 + row * 0.24);
-          const height = 0.14 + ((i + row) % 3) * 0.035;
-          const color = this.colorForDepth(z, 0.24);
-          this.makeSpectatorLightBand(x, y, z, 0.052, height, 0.075, color, 0.34 + row * 0.13 + t * 0.46, 0.036);
-        }
-      }
-    });
-  }
-
-  private makeSpectatorLightBand(
-    x: number,
-    y: number,
-    z: number,
-    width: number,
-    height: number,
-    depth: number,
-    color: THREE.Color,
-    phase: number,
-    baseOpacity: number,
-  ) {
-    const material = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: baseOpacity,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
-    mesh.position.set(x, y, z);
-    mesh.renderOrder = -2;
-    this.broadcastVenueGroup.add(mesh);
-    this.spectatorLightBands.push({
-      mesh,
-      material,
-      baseColor: color.clone(),
-      z,
-      phase,
-      baseOpacity,
-      value: baseOpacity,
-    });
   }
 
   private buildArena() {
@@ -1211,64 +946,6 @@ export class GameScene {
     }
 
     this.reactiveWallGroup.rotation.z = Math.sin(now * 0.00026) * 0.0025;
-  }
-
-  private updateBroadcastVenue(dt: number, audioReactive: AudioReactiveState, context: VisualContext, nearAmount: number, now: number) {
-    const ballDepthT = THREE.MathUtils.clamp((context.ball.pos.z + arena.wallZ) / arena.depth, 0, 1);
-    const paceAmount = THREE.MathUtils.clamp((lengthVec3(context.ball.vel) - 8.8) / 7.4, 0, 1);
-    const spinAmount = THREE.MathUtils.clamp(lengthVec2(context.ball.spin) / physics.maxSpin, 0, 1);
-    const beatPhase = audioReactive.beatPhase;
-    const beatPulse = audioReactive.active ? Math.max(0, Math.cos(beatPhase * Math.PI * 2)) : 0;
-    const audioEnergy = audioReactive.active
-      ? THREE.MathUtils.clamp(
-          audioReactive.bass * 0.18 +
-            audioReactive.kick * 0.18 +
-            audioReactive.mid * 0.18 +
-            audioReactive.high * 0.18 +
-            audioReactive.shimmer * 0.16 +
-            audioReactive.rally * 0.12,
-          0,
-          1,
-        )
-      : 0;
-
-    for (const panel of this.venueBackdropPanels) {
-      const panelPulse = audioEnergy * 0.035 + this.scoreFlash * 0.055 + Math.max(0, Math.sin(beatPhase * Math.PI * 2 + panel.pulseBias * Math.PI * 2)) * 0.01 * (audioReactive.active ? 1 : 0);
-      const target = THREE.MathUtils.clamp(panel.baseOpacity + panelPulse, panel.baseOpacity, 0.19);
-      const response = target > panel.material.opacity ? 1 - Math.exp(-8.5 * dt) : 1 - Math.exp(-3.8 * dt);
-      panel.material.opacity = THREE.MathUtils.lerp(panel.material.opacity, target, response);
-      const scalePulse = THREE.MathUtils.clamp((panel.material.opacity - panel.baseOpacity) / 0.12, 0, 1);
-      panel.mesh.scale.set(1 + scalePulse * 0.012, 1 + scalePulse * 0.018, 1);
-    }
-
-    for (const band of this.spectatorLightBands) {
-      const bandDepthT = THREE.MathUtils.clamp((band.z + arena.wallZ) / arena.depth, 0, 1);
-      const ballFocus = Math.max(0, 1 - Math.abs(bandDepthT - ballDepthT) / 0.2);
-      const wave = Math.max(0, Math.sin((beatPhase + band.phase + now * 0.00003) * Math.PI * 2));
-      const target =
-        band.baseOpacity +
-        audioEnergy * (0.036 + wave * 0.02) +
-        beatPulse * 0.014 +
-        ballFocus * paceAmount * 0.045 +
-        spinAmount * 0.012 +
-        this.scoreFlash * 0.052;
-      const response = target > band.value ? 1 - Math.exp(-12 * dt) : 1 - Math.exp(-4.8 * dt);
-      band.value = THREE.MathUtils.lerp(band.value, THREE.MathUtils.clamp(target, band.baseOpacity, 0.24), response);
-      const pulse = THREE.MathUtils.clamp((band.value - band.baseOpacity) / 0.18, 0, 1);
-      band.material.opacity = band.value;
-      band.material.color.copy(band.baseColor).lerp(colors.pearl, THREE.MathUtils.clamp(pulse * 0.42 + audioReactive.shimmer * 0.18, 0, 0.62));
-      band.mesh.scale.set(1 + pulse * 0.05, 1 + pulse * 0.2, 1 + pulse * 0.08);
-    }
-
-    for (const zone of this.scoreZoneLights) {
-      const zoneFocus = zone.side < 0 ? nearAmount : 1 - nearAmount;
-      const target = zone.baseOpacity + zoneFocus * 0.026 + this.scoreFlash * 0.115;
-      const response = target > zone.material.opacity ? 1 - Math.exp(-14 * dt) : 1 - Math.exp(-5.4 * dt);
-      zone.material.opacity = THREE.MathUtils.lerp(zone.material.opacity, THREE.MathUtils.clamp(target, zone.baseOpacity, 0.2), response);
-      zone.material.color.copy(zone.baseColor).lerp(colors.pearl, THREE.MathUtils.clamp(zoneFocus * 0.14 + this.scoreFlash * 0.36, 0, 0.56));
-    }
-
-    this.broadcastVenueGroup.rotation.z = Math.sin(now * 0.00016) * 0.0018;
   }
 
   private updatePaddleMesh(visual: PaddleVisual, paddle: PaddleState, dt: number) {

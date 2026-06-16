@@ -102,8 +102,6 @@ Durable decision log for project design choices.
   Missed paddle points now emit a `score` event with the projected back-wall impact position. The one-second red ball hold is owned by `GameScene`, so local, server-routed, and P2P clients can replay the same point-lost cue without blocking serve state or adding presentation timers to deterministic gameplay state.
 * Use generated scene lighting assets for the glass pass.
   The project creates its environment/background procedurally in `GameScene` instead of adding image assets. The background should support glass reflections without reading as a smudged camera lens, so full-screen streaks, additive haze panes, and decorative side-wall guide rails are avoided in favor of structural arena frames and gameplay-driven effects.
-* Add environmental presence through broadcast-venue structure instead of atmospheric haze.
-  The arena now sits inside a render-only broadcast esports venue layer: large negative-space backdrop panels, camera-safe outer frames, subtle score-colored endpoint zones, and distant spectator-light bands. These elements live outside the active court and react lightly to rally/audio energy, preserving crisp ball and paddle readability while making the tunnel feel physically staged instead of floating in black.
 * Treat glow as a contact and motion accent, not the arena baseline.
   The arena walls, frames, and paddle faces use normal-blended glass and thin non-emissive boundary rail geometry with lower fog/bloom, while additive treatment is reserved for trails and spin/impact accents. This keeps the glass identity but makes wall and paddle contact read firmer without changing simulation collisions.
 * Localize paddle-hit feedback to paddle grid cells.
