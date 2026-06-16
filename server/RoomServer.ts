@@ -537,6 +537,12 @@ export class CurveballRoomServer {
         this.log("ranked_join_failed", { clientId: client.id, error: error instanceof Error ? error.message : String(error) });
         this.sendError(client, "ranked_unavailable", "Ranked matchmaking is temporarily unavailable.");
       });
+    } else if (message.type === "requestRankedLeaderboard") {
+      void this.sendRankedLeaderboard(client, message.limit, message.profileToken).catch((error) => {
+        this.metrics.roomErrors += 1;
+        this.log("ranked_leaderboard_failed", { clientId: client.id, error: error instanceof Error ? error.message : String(error) });
+        this.sendError(client, "ranked_unavailable", "Ranked ladder is temporarily unavailable.");
+      });
     } else if (message.type === "joinRoom") {
       if (!this.allowRoomAttempt(client, "joinRoom")) return;
       this.removeFromQueues(client);
@@ -745,6 +751,19 @@ export class CurveballRoomServer {
 
     this.log("ranked_matched", { player0ClientId: opponent.id, player1ClientId: client.id });
     this.createRankedRoom(opponent, client);
+  }
+
+  private async sendRankedLeaderboard(client: ClientConnection, limit: number | undefined, profileToken: string | undefined) {
+    const entries = await this.rankedProfiles.leaderboard(limit);
+    const viewerToken = sanitizeRankedProfileToken(profileToken) ?? client.rankedProfileToken;
+    const viewerProfile = viewerToken ? await this.rankedProfiles.snapshot(viewerToken) : undefined;
+    if (client.ws.readyState !== WebSocket.OPEN) return;
+    this.send(client, "reliable", {
+      type: "rankedLeaderboard",
+      serverTime: Date.now(),
+      entries,
+      viewerProfileId: viewerProfile?.profileId,
+    });
   }
 
   private removeFromMatchmaking(client: ClientConnection) {

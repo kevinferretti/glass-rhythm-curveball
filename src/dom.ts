@@ -24,13 +24,20 @@ export type HudElements = {
   onlineRoomControls: HTMLElement;
   createOnlineButton: HTMLButtonElement;
   matchmakingButton: HTMLButtonElement;
+  leaderboardButton: HTMLButtonElement;
   rankedMatchButton: HTMLButtonElement;
   onlineBotButton: HTMLButtonElement;
   p2pRoomButton: HTMLButtonElement;
   joinRoomInput: HTMLInputElement;
   joinRoomButton: HTMLButtonElement;
+  roomLeaderboardButton: HTMLButtonElement;
   copyInviteButton: HTMLButtonElement;
   leaveRoomButton: HTMLButtonElement;
+  leaderboardPanel: HTMLElement;
+  leaderboardStatus: HTMLElement;
+  leaderboardList: HTMLOListElement;
+  leaderboardEmpty: HTMLElement;
+  leaderboardCloseButton: HTMLButtonElement;
   connectionPanel: HTMLElement;
   routeLabel: HTMLElement;
   routeDetail: HTMLElement;
@@ -89,13 +96,20 @@ export function getGameDom(): GameDom {
       onlineRoomControls: requiredElement<HTMLElement>("#onlineRoomControls"),
       createOnlineButton: requiredElement<HTMLButtonElement>("#createOnlineButton"),
       matchmakingButton: requiredElement<HTMLButtonElement>("#matchmakingButton"),
+      leaderboardButton: requiredElement<HTMLButtonElement>("#leaderboardButton"),
       rankedMatchButton: requiredElement<HTMLButtonElement>("#rankedMatchButton"),
       onlineBotButton: requiredElement<HTMLButtonElement>("#onlineBotButton"),
       p2pRoomButton: requiredElement<HTMLButtonElement>("#p2pRoomButton"),
       joinRoomInput: requiredElement<HTMLInputElement>("#joinRoomInput"),
       joinRoomButton: requiredElement<HTMLButtonElement>("#joinRoomButton"),
+      roomLeaderboardButton: requiredElement<HTMLButtonElement>("#roomLeaderboardButton"),
       copyInviteButton: requiredElement<HTMLButtonElement>("#copyInviteButton"),
       leaveRoomButton: requiredElement<HTMLButtonElement>("#leaveRoomButton"),
+      leaderboardPanel: requiredElement<HTMLElement>("#leaderboardPanel"),
+      leaderboardStatus: requiredElement<HTMLElement>("#leaderboardStatus"),
+      leaderboardList: requiredElement<HTMLOListElement>("#leaderboardList"),
+      leaderboardEmpty: requiredElement<HTMLElement>("#leaderboardEmpty"),
+      leaderboardCloseButton: requiredElement<HTMLButtonElement>("#leaderboardCloseButton"),
       connectionPanel: requiredElement<HTMLElement>("#connectionPanel"),
       routeLabel: requiredElement<HTMLElement>("#routeLabel"),
       routeDetail: requiredElement<HTMLElement>("#routeDetail"),

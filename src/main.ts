@@ -16,6 +16,7 @@ import {
   shouldUseOnlineBot,
   shouldUseOnlineMode,
   shouldUseP2PDirectMode,
+  shouldUseRankedLeaderboard,
   shouldUseRankedMatchmaking,
 } from "./multiplayer/OnlineGameClient";
 import { RankedLadder } from "./progression/RankedLadder";
@@ -44,6 +45,7 @@ type MatchStats = {
 const matchStats: MatchStats = createMatchStats();
 const rankedLadder = new RankedLadder();
 let inviteCopied = false;
+let leaderboardOpen = shouldUseRankedLeaderboard(window.location);
 
 function createMatchStats(): MatchStats {
   return {
@@ -106,6 +108,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
       botOpponent: shouldUseOnlineBot(window.location),
       matchmaking: shouldUseMatchmaking(window.location),
       ranked: shouldUseRankedMatchmaking(window.location),
+      leaderboard: shouldUseRankedLeaderboard(window.location),
       p2pDirect: shouldUseRankedMatchmaking(window.location) ? false : shouldUseP2PDirectMode(window.location),
       peerConnectionConfiguration: multiplayer.p2p.peerConnection,
       peerConnectionFactory: verifyMode ? window.__curveballPeerConnectionFactory : undefined,
@@ -115,6 +118,7 @@ const onlineClient = shouldUseOnlineMode(window.location)
         nextUrl.searchParams.set("online", "1");
         nextUrl.searchParams.set("room", roomCode);
         nextUrl.searchParams.delete("match");
+        nextUrl.searchParams.delete("ladder");
         if (shouldUseRankedMatchmaking(window.location)) {
           nextUrl.searchParams.set("ranked", "1");
         }
@@ -140,20 +144,23 @@ function stopHudPointerAction(element: HTMLElement) {
   dom.hud.audioToggle,
   dom.hud.createOnlineButton,
   dom.hud.matchmakingButton,
+  dom.hud.leaderboardButton,
   dom.hud.rankedMatchButton,
   dom.hud.onlineBotButton,
   dom.hud.p2pRoomButton,
   dom.hud.joinRoomInput,
   dom.hud.joinRoomButton,
+  dom.hud.roomLeaderboardButton,
   dom.hud.copyInviteButton,
   dom.hud.leaveRoomButton,
+  dom.hud.leaderboardCloseButton,
   dom.hud.retryDirectButton,
   dom.hud.serverRouteButton,
   dom.hud.copyResultButton,
   dom.hud.rematchButton,
 ].forEach(stopHudPointerAction);
 
-function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean; matchmaking?: boolean; ranked?: boolean } = {}) {
+function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean; matchmaking?: boolean; ranked?: boolean; leaderboard?: boolean } = {}) {
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set("online", "1");
   nextUrl.searchParams.delete("room");
@@ -161,6 +168,7 @@ function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boo
   nextUrl.searchParams.delete("p2p");
   nextUrl.searchParams.delete("match");
   nextUrl.searchParams.delete("ranked");
+  nextUrl.searchParams.delete("ladder");
   if (options.roomCode) {
     nextUrl.searchParams.set("room", options.roomCode);
   }
@@ -176,6 +184,9 @@ function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boo
   if (options.ranked) {
     nextUrl.searchParams.set("ranked", "1");
   }
+  if (options.leaderboard) {
+    nextUrl.searchParams.set("ladder", "1");
+  }
   window.location.assign(nextUrl.toString());
 }
 
@@ -187,6 +198,7 @@ function localPracticeUrl() {
   nextUrl.searchParams.delete("p2p");
   nextUrl.searchParams.delete("match");
   nextUrl.searchParams.delete("ranked");
+  nextUrl.searchParams.delete("ladder");
   nextUrl.searchParams.delete("ws");
   nextUrl.searchParams.delete("netdebug");
   return nextUrl.toString();
@@ -201,6 +213,9 @@ dom.hud.createOnlineButton.addEventListener("click", () => {
 });
 dom.hud.matchmakingButton.addEventListener("click", () => {
   navigateToOnline({ matchmaking: true });
+});
+dom.hud.leaderboardButton.addEventListener("click", () => {
+  openRankedLeaderboard();
 });
 dom.hud.rankedMatchButton.addEventListener("click", () => {
   navigateToOnline({ ranked: true });
@@ -228,6 +243,12 @@ dom.hud.joinRoomButton.addEventListener("click", () => {
     navigateToOnline({ roomCode });
   }
 });
+dom.hud.roomLeaderboardButton.addEventListener("click", () => {
+  openRankedLeaderboard();
+});
+dom.hud.leaderboardCloseButton.addEventListener("click", () => {
+  leaderboardOpen = false;
+});
 dom.hud.retryDirectButton.addEventListener("click", () => {
   onlineClient?.retryP2PDirect();
 });
@@ -250,6 +271,16 @@ dom.hud.leaveRoomButton.addEventListener("click", (event) => {
     window.location.assign(localPracticeUrl());
   }, 80);
 });
+
+function openRankedLeaderboard() {
+  leaderboardOpen = true;
+  if (!onlineClient) {
+    navigateToOnline({ leaderboard: true });
+    return;
+  }
+  onlineClient.requestRankedLeaderboard();
+}
+
 dom.hud.copyResultButton.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -527,6 +558,7 @@ function frame(now: number) {
         matchPoint: isMatchPoint(),
         matchSummary: getMatchSummary(),
         ladder: onlineClient.getServerRankedHudState() ?? rankedLadder.getHudState(true),
+        rankedLeaderboard: leaderboardOpen ? { isOpen: true, ...onlineClient.getRankedLeaderboardState() } : undefined,
       }
     : {
         serveHintOverride: offlineServeHintOverride(),

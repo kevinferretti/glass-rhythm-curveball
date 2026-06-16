@@ -1,6 +1,6 @@
 import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 
-export const protocolVersion = 4;
+export const protocolVersion = 5;
 export const networkTickRate = 120;
 export const paddleSampleRate = 30;
 export const snapshotRate = 15;
@@ -37,6 +37,10 @@ export type RankedMatchResult = {
   reason: "score" | "forfeit";
 };
 
+export type RankedLeaderboardEntry = RankedProfileSnapshot & {
+  rank: number;
+};
+
 export type P2PSignal =
   | { kind: "offer"; sdp: string }
   | { kind: "answer"; sdp: string }
@@ -54,6 +58,7 @@ export type ClientReliableMessage =
   | { type: "createBotRoom" }
   | { type: "joinMatchmaking" }
   | { type: "joinRanked"; profileToken?: string }
+  | { type: "requestRankedLeaderboard"; limit?: number; profileToken?: string }
   | { type: "joinRoom"; roomCode: string }
   | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
   | { type: "leaveRoom" }
@@ -117,6 +122,7 @@ export type ServerReliableMessage =
   | { type: "matchmakingQueued"; serverTime: number }
   | { type: "rankedQueued"; serverTime: number; profile: RankedProfileSnapshot }
   | { type: "rankedResult"; roomCode: string; matchId: string; result: RankedMatchResult }
+  | { type: "rankedLeaderboard"; serverTime: number; entries: RankedLeaderboardEntry[]; viewerProfileId?: string }
   | { type: "p2pDirectStarted"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number }
   | { type: "rematchRequested"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | {

@@ -1,4 +1,7 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer as createViteServer, type ViteDevServer } from "vite";
 
 import { CurveballRoomServer } from "../server/RoomServer";
@@ -46,7 +49,8 @@ type DebugSnapshot = {
 };
 
 const browser = await chromium.launch();
-const roomServer = new CurveballRoomServer();
+const tempRoot = await mkdtemp(join(tmpdir(), "curveball-browser-ranked-"));
+const roomServer = new CurveballRoomServer({ rankedProfilesPath: join(tempRoot, "ranked-profiles.json") });
 let vite: ViteDevServer | undefined;
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -429,6 +433,33 @@ async function verifyOnlineMenuQuickMatch(baseUrl: string, wsUrl: string) {
 }
 
 async function verifyOnlineMenuBotAndDirectActions(baseUrl: string, wsUrl: string) {
+  {
+    const leaderboardContext = await browser.newContext();
+    try {
+      const leaderboardPage = await newDebugPage(leaderboardContext, offlineAppUrl(baseUrl, wsUrl));
+      await leaderboardPage.locator("#leaderboardButton").click();
+      await leaderboardPage.waitForLoadState("domcontentloaded");
+      await leaderboardPage.waitForFunction(() => Boolean(window.__curveballDebug));
+      await leaderboardPage.waitForFunction(() => document.querySelector("#onlineModeLabel")?.textContent === "SERVER LADDER", undefined, {
+        timeout: 8_000,
+      });
+      await leaderboardPage.waitForFunction(() => document.querySelector("#leaderboardPanel")?.classList.contains("is-hidden") === false, undefined, {
+        timeout: 8_000,
+      });
+      await leaderboardPage.waitForFunction(() => document.querySelector("#leaderboardStatus")?.textContent?.startsWith("NO RANKED RESULTS"), undefined, {
+        timeout: 8_000,
+      });
+      const leaderboardMode = await leaderboardPage.locator("#onlineModeLabel").textContent();
+      const leaderboardPanelVisible = await leaderboardPage.locator("#leaderboardPanel").isVisible();
+      const leaderboardRoomCode = await leaderboardPage.locator("#onlineRoomCode").textContent();
+      assert(leaderboardMode === "SERVER LADDER", `Leaderboard action did not switch menu mode: ${leaderboardMode}`);
+      assert(leaderboardPanelVisible, "Leaderboard action did not open the server ladder panel.");
+      assert(leaderboardRoomCode?.startsWith("NO RANKED RESULTS"), `Leaderboard mode should not create a room: ${leaderboardRoomCode}`);
+    } finally {
+      await leaderboardContext.close();
+    }
+  }
+
   {
     const botContext = await browser.newContext();
     try {
@@ -924,4 +955,5 @@ try {
   await browser.close();
   await vite?.close();
   await roomServer.close();
+  await rm(tempRoot, { recursive: true, force: true });
 }

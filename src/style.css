@@ -123,6 +123,7 @@ body {
 .readout,
 .ladder-panel,
 .online-panel,
+.leaderboard-panel,
 .connection-panel {
   border-radius: 12px;
   background:
@@ -420,6 +421,146 @@ body {
 
 .online-panel button:active {
   transform: scale(0.97);
+}
+
+.leaderboard-panel {
+  justify-self: center;
+  width: min(680px, calc(100vw - 64px));
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  pointer-events: auto;
+}
+
+.leaderboard-panel.is-hidden {
+  display: none;
+}
+
+.leaderboard-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.leaderboard-panel__header div {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.leaderboard-panel__header span,
+.leaderboard-panel__header strong,
+.leaderboard-panel__empty,
+.leaderboard-panel__row {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.leaderboard-panel__header span {
+  color: rgba(107, 242, 255, 0.86);
+  white-space: nowrap;
+}
+
+.leaderboard-panel__header strong {
+  min-width: 0;
+  color: rgba(238, 252, 255, 0.68);
+  overflow-wrap: anywhere;
+}
+
+.leaderboard-panel button {
+  min-height: 24px;
+  border: 0;
+  border-radius: 9px;
+  padding: 0 10px;
+  appearance: none;
+  background: rgba(238, 252, 255, 0.095);
+  color: rgba(238, 252, 255, 0.84);
+  outline: 1px solid var(--console-line);
+  outline-offset: -1px;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition:
+    transform 280ms var(--motion-curve),
+    background 280ms var(--motion-curve),
+    color 280ms var(--motion-curve);
+}
+
+.leaderboard-panel button:hover,
+.leaderboard-panel button:focus-visible {
+  background: rgba(107, 242, 255, 0.16);
+  color: rgba(238, 252, 255, 0.96);
+}
+
+.leaderboard-panel button:active {
+  transform: scale(0.97);
+}
+
+.leaderboard-panel__list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.leaderboard-panel__row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 44px minmax(70px, 1fr) 64px minmax(110px, 1.2fr) 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(1, 11, 14, 0.22);
+  color: rgba(238, 252, 255, 0.7);
+  outline: 1px solid rgba(214, 252, 255, 0.1);
+  outline-offset: -1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard-panel__row.is-you {
+  background:
+    linear-gradient(90deg, rgba(107, 242, 255, 0.12), transparent 70%),
+    rgba(1, 11, 14, 0.26);
+  color: rgba(238, 252, 255, 0.92);
+  outline-color: rgba(107, 242, 255, 0.34);
+}
+
+.leaderboard-panel__rank,
+.leaderboard-panel__rating,
+.leaderboard-panel__record {
+  color: rgba(255, 207, 122, 0.86);
+}
+
+.leaderboard-panel__profile {
+  min-width: 0;
+  color: rgba(238, 252, 255, 0.92);
+  overflow-wrap: anywhere;
+}
+
+.leaderboard-panel__tier {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.leaderboard-panel__rating,
+.leaderboard-panel__record {
+  justify-self: end;
+}
+
+.leaderboard-panel__empty {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(1, 11, 14, 0.2);
+  color: rgba(238, 252, 255, 0.58);
+  text-align: center;
 }
 
 .connection-panel {
@@ -854,6 +995,36 @@ meter::-moz-meter-bar {
     min-width: 136px;
   }
 
+  .leaderboard-panel {
+    width: calc(100vw - 20px);
+    gap: 7px;
+    border-radius: 12px;
+    padding: 8px 10px;
+  }
+
+  .leaderboard-panel__header {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px 10px;
+  }
+
+  .leaderboard-panel__header div {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .leaderboard-panel__row {
+    grid-template-columns: 38px minmax(54px, 1fr) 52px 42px;
+    gap: 6px;
+    padding: 6px 7px;
+    font-size: 9px;
+  }
+
+  .leaderboard-panel__tier {
+    display: none;
+  }
+
   .connection-panel {
     width: calc(100vw - 20px);
     flex-wrap: wrap;
@@ -1030,6 +1201,43 @@ meter::-moz-meter-bar {
   }
 
   .online-panel button {
+    min-height: 24px;
+    padding: 0 8px;
+    font-size: 8px;
+  }
+
+  .leaderboard-panel {
+    width: 100%;
+    gap: 7px;
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  .leaderboard-panel__header {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px 10px;
+  }
+
+  .leaderboard-panel__header div {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .leaderboard-panel__row {
+    grid-template-columns: 36px minmax(50px, 1fr) 48px 38px;
+    gap: 6px;
+    padding: 6px 7px;
+    font-size: 8px;
+    letter-spacing: 0.1em;
+  }
+
+  .leaderboard-panel__tier {
+    display: none;
+  }
+
+  .leaderboard-panel button {
     min-height: 24px;
     padding: 0 8px;
     font-size: 8px;

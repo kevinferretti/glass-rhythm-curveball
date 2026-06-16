@@ -862,6 +862,19 @@ try {
   ) {
     throw new Error(`Server did not restore the ranked profile by token: ${JSON.stringify({ returningProfile, rankedWinnerResult })}`);
   }
+  rankedReturning.send("reliable", { type: "requestRankedLeaderboard", limit: 5, profileToken: firstRankedProfile.profileToken });
+  const rankedLeaderboard = await rankedReturning.waitFor((message) => message.type === "rankedLeaderboard", "ranked leaderboard");
+  if (
+    rankedLeaderboard.type !== "rankedLeaderboard" ||
+    rankedLeaderboard.viewerProfileId !== firstRankedProfile.profile.profileId ||
+    rankedLeaderboard.entries.length < 2 ||
+    rankedLeaderboard.entries[0].profileId !== firstRankedProfile.profile.profileId ||
+    rankedLeaderboard.entries[0].rank !== 1 ||
+    rankedLeaderboard.entries[0].rating !== rankedWinnerResult.result.profile.rating ||
+    rankedLeaderboard.entries[1].profileId !== secondRankedProfile.profile.profileId
+  ) {
+    throw new Error(`Server-ranked leaderboard was not sorted or viewer-aware: ${JSON.stringify({ rankedLeaderboard, rankedWinnerResult })}`);
+  }
 
   botClient = new TestClient(url);
   await botClient.waitForOpen();

@@ -23,6 +23,7 @@ import {
   type NetworkEnvelope,
   type NetworkPaddleSample,
   type P2PSignal,
+  type RankedLeaderboardEntry,
   type RankedMatchResult,
   type RankedProfileSnapshot,
   type RoomPlayer,
@@ -37,6 +38,7 @@ type OnlineGameClientOptions = {
   botOpponent?: boolean;
   matchmaking?: boolean;
   ranked?: boolean;
+  leaderboard?: boolean;
   p2pDirect?: boolean;
   peerConnectionConfiguration?: RTCConfiguration;
   peerConnectionFactory?: () => RTCPeerConnection;
@@ -121,6 +123,13 @@ export type ServerRankedHudState = {
   detailLabel: string;
   meterValue: number;
   isPaused: boolean;
+};
+
+export type RankedLeaderboardPanelState = {
+  statusLabel: string;
+  updatedLabel: string;
+  viewerProfileId?: string;
+  entries: RankedLeaderboardEntry[];
 };
 
 const fixedDt = 1 / networkTickRate;
@@ -246,6 +255,10 @@ export class OnlineGameClient {
   private rankedProfileToken = "";
   private rankedProfile?: RankedProfileSnapshot;
   private rankedResult?: RankedMatchResult;
+  private rankedLeaderboardEntries: RankedLeaderboardEntry[] = [];
+  private rankedLeaderboardViewerProfileId?: string;
+  private rankedLeaderboardStatus = "SYNCING LADDER";
+  private rankedLeaderboardUpdatedAt = 0;
   private players: RoomPlayer[] = [];
   private p2pDirectActive = false;
   private p2pDirectDisabled = false;
@@ -383,6 +396,8 @@ export class OnlineGameClient {
       isOnline: true,
       modeLabel: this.playingBot
         ? "ONLINE BOT"
+        : this.options.leaderboard
+          ? "SERVER LADDER"
         : this.options.ranked
           ? "SERVER RANKED"
         : this.options.matchmaking && !this.roomCode
@@ -395,6 +410,15 @@ export class OnlineGameClient {
       canCopyInvite: Boolean(this.roomCode && !this.playingBot && !this.options.ranked),
       canLeave: Boolean(this.connected || this.roomCode),
       rematchPending: this.rematchRequested,
+    };
+  }
+
+  getRankedLeaderboardState(): RankedLeaderboardPanelState {
+    return {
+      statusLabel: this.rankedLeaderboardStatus,
+      updatedLabel: this.rankedLeaderboardUpdatedAt > 0 ? formatClockTime(this.rankedLeaderboardUpdatedAt) : "",
+      viewerProfileId: this.rankedLeaderboardViewerProfileId,
+      entries: this.rankedLeaderboardEntries,
     };
   }
 
@@ -467,6 +491,10 @@ export class OnlineGameClient {
         this.p2pDirectDisabled = true;
         this.status = "RANKED MATCHMAKING";
         this.send("reliable", { type: "joinRanked", profileToken: this.loadRankedProfileToken() });
+      } else if (this.options.leaderboard) {
+        this.attemptedResume = false;
+        this.status = "SERVER LADDER";
+        this.requestRankedLeaderboard();
       } else if (this.options.matchmaking) {
         this.attemptedResume = false;
         this.status = "MATCHMAKING";
@@ -502,6 +530,11 @@ export class OnlineGameClient {
       if (this.socket !== socket) return;
       this.status = "CONNECTION ERROR";
     });
+  }
+
+  requestRankedLeaderboard(limit = 10) {
+    this.rankedLeaderboardStatus = "SYNCING LADDER";
+    this.send("reliable", { type: "requestRankedLeaderboard", limit, profileToken: this.rankedProfileToken || this.loadRankedProfileToken() });
   }
 
   retryP2PDirect() {
@@ -722,6 +755,17 @@ export class OnlineGameClient {
     if (message.type === "rankedResult") {
       this.rankedProfile = message.result.profile;
       this.rankedResult = message.result;
+      return;
+    }
+
+    if (message.type === "rankedLeaderboard") {
+      this.rankedLeaderboardEntries = message.entries;
+      this.rankedLeaderboardViewerProfileId = message.viewerProfileId;
+      this.rankedLeaderboardUpdatedAt = message.serverTime;
+      this.rankedLeaderboardStatus = message.entries.length > 0 ? `${message.entries.length} RANKED PROFILES` : "NO RANKED RESULTS";
+      if (this.options.leaderboard && !this.roomCode) {
+        this.status = this.rankedLeaderboardStatus;
+      }
       return;
     }
 
@@ -1475,7 +1519,14 @@ export class OnlineGameClient {
 
 export function shouldUseOnlineMode(location: Location) {
   const params = new URLSearchParams(location.search);
-  return params.has("online") || params.has("room") || shouldUseOnlineBot(location) || shouldUseMatchmaking(location) || shouldUseRankedMatchmaking(location);
+  return (
+    params.has("online") ||
+    params.has("room") ||
+    shouldUseOnlineBot(location) ||
+    shouldUseMatchmaking(location) ||
+    shouldUseRankedMatchmaking(location) ||
+    shouldUseRankedLeaderboard(location)
+  );
 }
 
 export function shouldUseOnlineBot(location: Location) {
@@ -1500,6 +1551,16 @@ export function shouldUseRankedMatchmaking(location: Location) {
   const params = new URLSearchParams(location.search);
   const value = params.get("ranked");
   return params.has("ranked") && value !== "0" && value !== "false";
+}
+
+export function shouldUseRankedLeaderboard(location: Location) {
+  const params = new URLSearchParams(location.search);
+  const value = params.get("ladder");
+  return params.has("ladder") && value !== "0" && value !== "false";
+}
+
+function formatClockTime(timestamp: number) {
+  return new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).toUpperCase();
 }
 
 export function getRoomCodeFromLocation(location: Location) {

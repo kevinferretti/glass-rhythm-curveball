@@ -27,6 +27,20 @@ type HudUpdateOptions = {
     canRematch: boolean;
     rematchPending: boolean;
   };
+  rankedLeaderboard?: {
+    isOpen: boolean;
+    statusLabel: string;
+    updatedLabel: string;
+    viewerProfileId?: string;
+    entries: Array<{
+      rank: number;
+      profileId: string;
+      rating: number;
+      tierLabel: string;
+      wins: number;
+      losses: number;
+    }>;
+  };
   connectionRoute?: {
     label: string;
     detail: string;
@@ -51,6 +65,7 @@ type HudUpdateOptions = {
 export class HudPresenter {
   private previousLocalScore: number | undefined;
   private previousRemoteScore: number | undefined;
+  private leaderboardSignature = "";
 
   constructor(private readonly elements: HudElements) {}
 
@@ -70,6 +85,7 @@ export class HudPresenter {
     this.elements.serveHint.classList.toggle("is-hidden", !options.serveHintOverride && !state.serving && !state.winner);
     this.updateLadder(options.ladder);
     this.updateOnlineMenu(options.onlineMenu);
+    this.updateRankedLeaderboard(options.rankedLeaderboard);
     this.updateConnectionRoute(options.connectionRoute);
     this.updateMatchSummary(state, localPlayer, options.matchSummary, options.onlineMenu);
     this.updateScorePulse(localScore, remoteScore);
@@ -134,7 +150,64 @@ export class HudPresenter {
     this.elements.onlineRoomControls.classList.toggle("is-hidden", !resolved.isOnline);
     this.elements.copyInviteButton.hidden = !resolved.canCopyInvite;
     this.elements.copyInviteButton.textContent = resolved.inviteCopied ? "INVITE COPIED" : "COPY INVITE";
+    this.elements.roomLeaderboardButton.hidden = !resolved.isOnline;
     this.elements.leaveRoomButton.hidden = !resolved.canLeave;
+  }
+
+  private updateRankedLeaderboard(leaderboard: HudUpdateOptions["rankedLeaderboard"]) {
+    const visible = Boolean(leaderboard?.isOpen);
+    this.elements.leaderboardPanel.classList.toggle("is-hidden", !visible);
+    if (!visible || !leaderboard) {
+      this.elements.leaderboardStatus.textContent = "";
+      this.elements.leaderboardEmpty.hidden = true;
+      this.updateLeaderboardRows("", [], undefined);
+      return;
+    }
+
+    this.elements.leaderboardStatus.textContent = leaderboard.updatedLabel
+      ? `${leaderboard.statusLabel} · ${leaderboard.updatedLabel}`
+      : leaderboard.statusLabel;
+    this.elements.leaderboardEmpty.hidden = leaderboard.entries.length > 0;
+    this.updateLeaderboardRows(leaderboardSignature(leaderboard), leaderboard.entries, leaderboard.viewerProfileId);
+  }
+
+  private updateLeaderboardRows(
+    signature: string,
+    entries: NonNullable<HudUpdateOptions["rankedLeaderboard"]>["entries"],
+    viewerProfileId: string | undefined,
+  ) {
+    if (signature === this.leaderboardSignature) return;
+    this.leaderboardSignature = signature;
+    this.elements.leaderboardList.replaceChildren(
+      ...entries.map((entry) => {
+        const row = document.createElement("li");
+        row.className = "leaderboard-panel__row";
+        row.classList.toggle("is-you", entry.profileId === viewerProfileId);
+
+        const rank = document.createElement("span");
+        rank.className = "leaderboard-panel__rank";
+        rank.textContent = `#${entry.rank}`;
+
+        const profile = document.createElement("strong");
+        profile.className = "leaderboard-panel__profile";
+        profile.textContent = entry.profileId === viewerProfileId ? "YOU" : shortProfileId(entry.profileId);
+
+        const rating = document.createElement("span");
+        rating.className = "leaderboard-panel__rating";
+        rating.textContent = `${entry.rating}`;
+
+        const tier = document.createElement("span");
+        tier.className = "leaderboard-panel__tier";
+        tier.textContent = entry.tierLabel.toUpperCase();
+
+        const record = document.createElement("span");
+        record.className = "leaderboard-panel__record";
+        record.textContent = `${entry.wins}-${entry.losses}`;
+
+        row.append(rank, profile, rating, tier, record);
+        return row;
+      }),
+    );
   }
 
   private updateMatchSummary(
@@ -213,4 +286,14 @@ function formatDuration(seconds: number) {
   const minutes = Math.floor(safeSeconds / 60);
   const remainder = safeSeconds % 60;
   return `${minutes}:${remainder.toString().padStart(2, "0")}`;
+}
+
+function leaderboardSignature(leaderboard: NonNullable<HudUpdateOptions["rankedLeaderboard"]>) {
+  return `${leaderboard.viewerProfileId ?? ""}|${leaderboard.entries
+    .map((entry) => `${entry.rank}:${entry.profileId}:${entry.rating}:${entry.tierLabel}:${entry.wins}:${entry.losses}`)
+    .join("|")}`;
+}
+
+function shortProfileId(profileId: string) {
+  return profileId.replace(/^ranked_/, "").slice(0, 6).toUpperCase();
 }

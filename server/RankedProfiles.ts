@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import type { PlayerIndex } from "../src/game/state";
-import type { RankedMatchResult, RankedProfileSnapshot } from "../src/multiplayer/protocol";
+import type { RankedLeaderboardEntry, RankedMatchResult, RankedProfileSnapshot } from "../src/multiplayer/protocol";
 
 type RankedTier = {
   id: string;
@@ -69,6 +69,18 @@ export class RankedProfileStore {
     await this.load();
     const profile = this.profilesByToken.get(profileToken);
     return profile ? this.toSnapshot(profile) : undefined;
+  }
+
+  async leaderboard(limit = 10): Promise<RankedLeaderboardEntry[]> {
+    await this.load();
+    const safeLimit = sanitizeInteger(limit, 10, 1, 50);
+    return [...this.profilesByToken.values()]
+      .sort(compareRankedProfiles)
+      .slice(0, safeLimit)
+      .map((profile, index) => ({
+        rank: index + 1,
+        ...this.toSnapshot(profile),
+      }));
   }
 
   async recordMatch(
@@ -252,4 +264,11 @@ function rankedTierForRating(rating: number) {
     }
   }
   return current;
+}
+
+function compareRankedProfiles(left: StoredRankedProfile, right: StoredRankedProfile) {
+  if (right.rating !== left.rating) return right.rating - left.rating;
+  if (right.wins !== left.wins) return right.wins - left.wins;
+  if (left.losses !== right.losses) return left.losses - right.losses;
+  return left.profileId.localeCompare(right.profileId);
 }

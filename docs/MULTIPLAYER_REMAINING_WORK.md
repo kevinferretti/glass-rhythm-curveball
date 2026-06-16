@@ -35,6 +35,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] In-game online menu for server rooms, quick match, online bot rooms, direct room setup, invite copying, explicit leave, and rematch requests.
 - [x] Server-owned ranked profile tokens, ranked matchmaking queue, ranked room mode, and persisted rating records.
 - [x] Ranked rooms remain server-authoritative and reject P2P signaling/direct readiness.
+- [x] In-game server-ranked leaderboard.
+  The HUD `LADDER` action opens a roomless server ladder mode, requests sorted server-owned ranked profiles, and marks the viewer row when the local opaque ranked token matches.
 
 ## Known Issues From Manual Testing
 
@@ -125,6 +127,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   The browser harness verifies create/join through HUD controls plus the online bot action.
 - [x] Add server-ranked matchmaking action.
   The HUD `RANKED` action starts `?ranked=1`, sends only an opaque local profile token to the server, and displays the server-owned rating/tier snapshot in the ladder panel.
+- [x] Add server-ranked leaderboard action.
+  The HUD `LADDER` action starts `?ladder=1` without creating a match room and renders the server-owned ranked table from `rankedLeaderboard`.
 - [x] Add create direct/P2P room action once the prototype works.
   The HUD has a direct-room action that starts `?p2p=1`; browser coverage verifies the route enters P2P setup.
 - [x] Add copy invite link button.
@@ -247,6 +251,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Ranked matchmaking is separate from casual quick match, creates rooms with mode `ranked`, rejects direct room-code joins, and keeps gameplay authority on the WebSocket server.
 - [x] Add authoritative ranked rating updates.
   Ranked results are applied by the server after authoritative `matchEnd` or ranked forfeit events, then sent back as `rankedResult` messages with rating delta and tier snapshot.
+- [x] Add public server-ranked ladder.
+  `requestRankedLeaderboard` returns sorted persisted ranked profile snapshots and an optional viewer profile id for HUD highlighting.
 - [x] Add persistent match result recording.
   Match-end summaries append to `MATCH_RESULTS_PATH` as JSONL with match ID, score, mode, end reason, winner, and audit summary.
 - [x] Add ranked scoring rules, including whether matches require win-by-2.

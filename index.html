@@ -56,6 +56,7 @@
           <div id="onlineSetupControls" class="online-panel__controls">
             <button id="createOnlineButton" type="button">CREATE</button>
             <button id="matchmakingButton" type="button">MATCH</button>
+            <button id="leaderboardButton" type="button">LADDER</button>
             <button id="rankedMatchButton" type="button">RANKED</button>
             <button id="onlineBotButton" type="button">ONLINE BOT</button>
             <button id="p2pRoomButton" type="button">DIRECT</button>
@@ -65,9 +66,22 @@
             </div>
           </div>
           <div id="onlineRoomControls" class="online-panel__controls is-hidden">
+            <button id="roomLeaderboardButton" type="button" hidden>LADDER</button>
             <button id="copyInviteButton" type="button" hidden>COPY INVITE</button>
             <button id="leaveRoomButton" type="button" hidden>LEAVE</button>
           </div>
+        </section>
+
+        <section id="leaderboardPanel" class="leaderboard-panel is-hidden" aria-label="Server ranked ladder">
+          <div class="leaderboard-panel__header">
+            <div>
+              <span>SERVER LADDER</span>
+              <strong id="leaderboardStatus">SYNCING LADDER</strong>
+            </div>
+            <button id="leaderboardCloseButton" type="button">CLOSE</button>
+          </div>
+          <ol id="leaderboardList" class="leaderboard-panel__list"></ol>
+          <p id="leaderboardEmpty" class="leaderboard-panel__empty" hidden>NO RANKED RESULTS</p>
         </section>
 
         <section id="connectionPanel" class="connection-panel is-hidden" aria-label="Connection route">
