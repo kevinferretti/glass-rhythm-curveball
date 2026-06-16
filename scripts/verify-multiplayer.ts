@@ -1,4 +1,7 @@
 import WebSocket from "ws";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 import { CurveballRoomServer } from "../server/RoomServer";
 import { arena, multiplayer, paddles } from "../src/config";
@@ -148,6 +151,17 @@ async function assertServerHardening() {
     await firstRoomClient.waitFor((message) => message.type === "hello", "first hardening room hello");
     firstRoomClient.send("reliable", { type: "createRoom" });
     await firstRoomClient.waitFor((message) => message.type === "roomCreated", "first hardening room");
+    for (let tick = 0; tick < 8; tick += 1) {
+      firstRoomClient.send("unreliableSequenced", {
+        type: "input",
+        tick,
+        input: { targetX: 0, targetY: 0, pointerActive: false, actionPressed: false },
+      });
+    }
+    await wait(50);
+    if (firstRoomClient.countMessages((message) => message.type === "error" && message.code === "rate_limited") > 0) {
+      throw new Error("Active sequenced player input was incorrectly counted against the control-message rate limit.");
+    }
 
     limitedRoomClient = new TestClient(hardeningUrl, { headers: { Origin: "https://allowed.example" } });
     await limitedRoomClient.waitForOpen();
@@ -331,11 +345,14 @@ function assertBallCorrectionPolicy() {
 assertBallCorrectionPolicy();
 await assertServerHardening();
 
-const server = new CurveballRoomServer();
+const tempRoot = await mkdtemp(join(tmpdir(), "curveball-ranked-"));
+const rankedProfilesPath = join(tempRoot, "ranked-profiles.json");
+const server = new CurveballRoomServer({ rankedProfilesPath });
 const { port } = await server.listen({ host: "127.0.0.1", port: 0 });
 const url = `ws://127.0.0.1:${port}/multiplayer`;
 
 type IntrospectedRoom = {
+  mode: string;
   simulation: GameSimulation;
   audit: {
     impossibleInputCount: [number, number];
@@ -361,6 +378,9 @@ let p2pHost: TestClient | undefined;
 let p2pGuest: TestClient | undefined;
 let matchFirst: TestClient | undefined;
 let matchSecond: TestClient | undefined;
+let rankedFirst: TestClient | undefined;
+let rankedSecond: TestClient | undefined;
+let rankedReturning: TestClient | undefined;
 
 try {
   await first.waitForOpen();
@@ -746,6 +766,103 @@ try {
   await matchFirst.waitFor((message) => message.type === "roomReady" && message.roomCode === matchCreated.roomCode, "matchmaking first ready");
   await matchSecond.waitFor((message) => message.type === "roomReady" && message.roomCode === matchCreated.roomCode, "matchmaking second ready");
 
+  rankedFirst = new TestClient(url);
+  rankedSecond = new TestClient(url);
+  await rankedFirst.waitForOpen();
+  await rankedSecond.waitForOpen();
+  await rankedFirst.waitFor((message) => message.type === "hello", "first ranked hello");
+  await rankedSecond.waitFor((message) => message.type === "hello", "second ranked hello");
+
+  rankedFirst.send("reliable", { type: "joinRanked" });
+  const firstRankedProfile = await rankedFirst.waitFor((message) => message.type === "rankedProfile", "first ranked profile");
+  if (firstRankedProfile.type !== "rankedProfile" || firstRankedProfile.profile.rating !== 1000 || !firstRankedProfile.profileToken.startsWith("ranked_token_")) {
+    throw new Error(`First ranked client did not receive a server-owned profile: ${JSON.stringify(firstRankedProfile)}`);
+  }
+  const firstRankedQueued = await rankedFirst.waitFor((message) => message.type === "rankedQueued", "first ranked queued");
+  if (firstRankedQueued.type !== "rankedQueued" || firstRankedQueued.profile.profileId !== firstRankedProfile.profile.profileId) {
+    throw new Error(`Ranked queue did not echo the authoritative profile: ${JSON.stringify(firstRankedQueued)}`);
+  }
+
+  rankedSecond.send("reliable", { type: "joinRanked" });
+  const secondRankedProfile = await rankedSecond.waitFor((message) => message.type === "rankedProfile", "second ranked profile");
+  if (secondRankedProfile.type !== "rankedProfile" || secondRankedProfile.profile.rating !== 1000) {
+    throw new Error(`Second ranked client did not receive a server-owned profile: ${JSON.stringify(secondRankedProfile)}`);
+  }
+  const rankedCreated = await rankedFirst.waitFor((message) => message.type === "roomCreated", "ranked room created");
+  const rankedJoined = await rankedSecond.waitFor((message) => message.type === "roomJoined", "ranked room joined");
+  if (
+    rankedCreated.type !== "roomCreated" ||
+    rankedJoined.type !== "roomJoined" ||
+    rankedCreated.roomCode !== rankedJoined.roomCode ||
+    rankedCreated.playerIndex !== 0 ||
+    rankedJoined.playerIndex !== 1
+  ) {
+    throw new Error(`Ranked matchmaking did not create a two-player authoritative room: ${JSON.stringify({ rankedCreated, rankedJoined })}`);
+  }
+  await rankedFirst.waitFor((message) => message.type === "roomReady" && message.roomCode === rankedCreated.roomCode, "ranked first ready");
+  await rankedSecond.waitFor((message) => message.type === "roomReady" && message.roomCode === rankedCreated.roomCode, "ranked second ready");
+
+  const rankedRoom = serverRoom(rankedCreated.roomCode);
+  if (rankedRoom.mode !== "ranked") {
+    throw new Error(`Ranked matchmaking produced a non-ranked room: ${JSON.stringify({ mode: rankedRoom.mode })}`);
+  }
+  rankedFirst.send("reliable", { type: "p2pDirectReady", ready: true });
+  const rankedP2PError = await rankedFirst.waitFor(
+    (message) => message.type === "error" && message.code === "p2p_unavailable",
+    "ranked P2P rejection",
+  );
+  if (rankedP2PError.type !== "error") {
+    throw new Error(`Ranked room did not reject P2P direct mode: ${JSON.stringify(rankedP2PError)}`);
+  }
+
+  (server as unknown as { forfeitMatch: (room: unknown, forfeitingPlayer: 1, reason: "intentional_leave") => void }).forfeitMatch(
+    rankedRoom,
+    1,
+    "intentional_leave",
+  );
+  const rankedWinnerResult = await rankedFirst.waitFor(
+    (message) => message.type === "rankedResult" && message.roomCode === rankedCreated.roomCode,
+    "ranked winner rating result",
+  );
+  const rankedLoserResult = await rankedSecond.waitFor(
+    (message) => message.type === "rankedResult" && message.roomCode === rankedCreated.roomCode,
+    "ranked loser rating result",
+  );
+  if (
+    rankedWinnerResult.type !== "rankedResult" ||
+    rankedLoserResult.type !== "rankedResult" ||
+    rankedWinnerResult.result.outcome !== "win" ||
+    rankedLoserResult.result.outcome !== "loss" ||
+    rankedWinnerResult.result.ratingDelta <= 0 ||
+    rankedLoserResult.result.ratingDelta >= 0 ||
+    rankedWinnerResult.result.profile.rating <= firstRankedProfile.profile.rating ||
+    rankedLoserResult.result.profile.rating >= secondRankedProfile.profile.rating
+  ) {
+    throw new Error(`Ranked authoritative results were not applied correctly: ${JSON.stringify({ rankedWinnerResult, rankedLoserResult })}`);
+  }
+
+  const persistedRanked = JSON.parse(await readFile(rankedProfilesPath, "utf8")) as {
+    profiles?: Array<{ token?: string; profileId?: string; rating?: number; wins?: number; losses?: number }>;
+  };
+  const persistedWinner = persistedRanked.profiles?.find((profile) => profile.token === firstRankedProfile.profileToken);
+  if (!persistedWinner || persistedWinner.rating !== rankedWinnerResult.result.profile.rating || persistedWinner.wins !== 1) {
+    throw new Error(`Ranked profile was not persisted by the server: ${JSON.stringify({ persistedRanked, rankedWinnerResult })}`);
+  }
+
+  rankedReturning = new TestClient(url);
+  await rankedReturning.waitForOpen();
+  await rankedReturning.waitFor((message) => message.type === "hello", "returning ranked hello");
+  rankedReturning.send("reliable", { type: "joinRanked", profileToken: firstRankedProfile.profileToken });
+  const returningProfile = await rankedReturning.waitFor((message) => message.type === "rankedProfile", "returning ranked profile");
+  if (
+    returningProfile.type !== "rankedProfile" ||
+    returningProfile.profile.profileId !== firstRankedProfile.profile.profileId ||
+    returningProfile.profile.rating !== rankedWinnerResult.result.profile.rating ||
+    returningProfile.profile.wins !== 1
+  ) {
+    throw new Error(`Server did not restore the ranked profile by token: ${JSON.stringify({ returningProfile, rankedWinnerResult })}`);
+  }
+
   botClient = new TestClient(url);
   await botClient.waitForOpen();
   const botHello = await botClient.waitFor((message) => message.type === "hello", "bot hello");
@@ -800,5 +917,9 @@ try {
   p2pGuest?.close();
   matchFirst?.close();
   matchSecond?.close();
+  rankedFirst?.close();
+  rankedSecond?.close();
+  rankedReturning?.close();
   await server.close();
+  await rm(tempRoot, { recursive: true, force: true });
 }

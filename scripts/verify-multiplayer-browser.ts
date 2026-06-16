@@ -35,6 +35,14 @@ type DebugSnapshot = {
     localPlayer: 0 | 1;
     cameraZ: number;
   };
+  screen: {
+    nearGoal: {
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    };
+  };
 };
 
 const browser = await chromium.launch();
@@ -189,6 +197,13 @@ async function dispatchPointerClick(page: Page, x: number, y: number) {
     },
     { clientX: x, clientY: y },
   );
+}
+
+function pointInBounds(bounds: { left: number; top: number; width: number; height: number }, xRatio: number, yRatio: number) {
+  return {
+    x: bounds.left + bounds.width * xRatio,
+    y: bounds.top + bounds.height * yRatio,
+  };
 }
 
 async function clickServe(page: Page) {
@@ -414,32 +429,60 @@ async function verifyOnlineMenuQuickMatch(baseUrl: string, wsUrl: string) {
 }
 
 async function verifyOnlineMenuBotAndDirectActions(baseUrl: string, wsUrl: string) {
-  const botContext = await browser.newContext();
-  const directContext = await browser.newContext();
-  try {
-    const botPage = await newDebugPage(botContext, offlineAppUrl(baseUrl, wsUrl));
-    await botPage.locator("#onlineBotButton").click();
-    await botPage.waitForLoadState("domcontentloaded");
-    await botPage.waitForFunction(() => Boolean(window.__curveballDebug));
-    await waitForReady(botPage, "menu bot room");
-    const botMode = await botPage.locator("#onlineModeLabel").textContent();
-    const botCopyVisible = await botPage.locator("#copyInviteButton").isVisible();
-    const botLeaveVisible = await botPage.locator("#leaveRoomButton").isVisible();
-    assert(botMode === "ONLINE BOT", `Online bot action did not switch menu mode: ${botMode}`);
-    assert(!botCopyVisible && botLeaveVisible, "Online bot room should expose leave without invite copy.");
+  {
+    const botContext = await browser.newContext();
+    try {
+      const botPage = await newDebugPage(botContext, offlineAppUrl(baseUrl, wsUrl));
+      await botPage.locator("#onlineBotButton").click();
+      await botPage.waitForLoadState("domcontentloaded");
+      await botPage.waitForFunction(() => Boolean(window.__curveballDebug));
+      await waitForReady(botPage, "menu bot room");
+      const botMode = await botPage.locator("#onlineModeLabel").textContent();
+      const botCopyVisible = await botPage.locator("#copyInviteButton").isVisible();
+      const botLeaveVisible = await botPage.locator("#leaveRoomButton").isVisible();
+      assert(botMode === "ONLINE BOT", `Online bot action did not switch menu mode: ${botMode}`);
+      assert(!botCopyVisible && botLeaveVisible, "Online bot room should expose leave without invite copy.");
+    } finally {
+      await botContext.close();
+    }
+  }
 
-    const directPage = await newDebugPage(directContext, offlineAppUrl(baseUrl, wsUrl));
-    await directPage.locator("#p2pRoomButton").click();
-    await directPage.waitForLoadState("domcontentloaded");
-    await directPage.waitForFunction(() => Boolean(window.__curveballDebug));
-    const directRoom = await waitForRoom(directPage);
-    const directSnapshot = await snapshot(directPage);
-    const directMode = await directPage.locator("#onlineModeLabel").textContent();
-    assert(directRoom && directMode === "DIRECT ROOM", `Direct action did not create a direct room menu state: ${directMode}/${directRoom}`);
-    assert(directSnapshot.online?.transportRoute === "server-signaling", `Direct action did not request P2P setup: ${JSON.stringify(directSnapshot.online)}`);
-  } finally {
-    await botContext.close();
-    await directContext.close();
+  {
+    const rankedContext = await browser.newContext();
+    try {
+      const rankedPage = await newDebugPage(rankedContext, offlineAppUrl(baseUrl, wsUrl));
+      await rankedPage.locator("#rankedMatchButton").click();
+      await rankedPage.waitForLoadState("domcontentloaded");
+      await rankedPage.waitForFunction(() => Boolean(window.__curveballDebug));
+      await rankedPage.waitForFunction(() => document.querySelector("#onlineModeLabel")?.textContent === "SERVER RANKED", undefined, {
+        timeout: 8_000,
+      });
+      const rankedMode = await rankedPage.locator("#onlineModeLabel").textContent();
+      const rankedLadderMode = await rankedPage.locator("#ladderMode").textContent();
+      const rankedCopyVisible = await rankedPage.locator("#copyInviteButton").isVisible();
+      assert(rankedMode === "SERVER RANKED", `Ranked action did not switch menu mode: ${rankedMode}`);
+      assert(rankedLadderMode === "SERVER RANKED", `Ranked action did not show server-ranked ladder state: ${rankedLadderMode}`);
+      assert(!rankedCopyVisible, "Ranked matchmaking should not expose invite copying.");
+    } finally {
+      await rankedContext.close();
+    }
+  }
+
+  {
+    const directContext = await browser.newContext();
+    try {
+      const directPage = await newDebugPage(directContext, offlineAppUrl(baseUrl, wsUrl));
+      await directPage.locator("#p2pRoomButton").click();
+      await directPage.waitForLoadState("domcontentloaded");
+      await directPage.waitForFunction(() => Boolean(window.__curveballDebug));
+      const directRoom = await waitForRoom(directPage);
+      const directSnapshot = await snapshot(directPage);
+      const directMode = await directPage.locator("#onlineModeLabel").textContent();
+      assert(directRoom && directMode === "DIRECT ROOM", `Direct action did not create a direct room menu state: ${directMode}/${directRoom}`);
+      assert(directSnapshot.online?.transportRoute === "server-signaling", `Direct action did not request P2P setup: ${JSON.stringify(directSnapshot.online)}`);
+    } finally {
+      await directContext.close();
+    }
   }
 }
 
@@ -461,9 +504,9 @@ async function verifyPredictedPaddleStartsImmediately(baseUrl: string, wsUrl: st
   try {
     const page = await newDebugPage(context, appUrl(baseUrl, wsUrl, { bot: "1" }));
     await waitForReady(page, "prediction bot room");
-    const viewport = page.viewportSize() ?? { width: 960, height: 640 };
     const before = await snapshot(page);
-    await dispatchPointerMove(page, viewport.width * 0.86, viewport.height * 0.38);
+    const pointerPoint = pointInBounds(before.screen.nearGoal, 0.78, 0.38);
+    await dispatchPointerMove(page, pointerPoint.x, pointerPoint.y);
     await waitForAnimationFrames(page, 4);
 
     const moved = await snapshot(page);

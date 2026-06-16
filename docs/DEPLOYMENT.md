@@ -81,7 +81,7 @@ Server:
 - `PORT`: bind port, default `8787`.
 - `ALLOWED_ORIGINS`: comma-separated browser origins allowed to open `/multiplayer`. Leave empty only for local/dev testing.
 - `MAX_MESSAGE_BYTES`: WebSocket payload cap, default `98304`.
-- `CLIENT_MESSAGE_LIMIT` / `CLIENT_MESSAGE_WINDOW_MS`: per-connection message limit, default `240` per `1000ms`.
+- `CLIENT_MESSAGE_LIMIT` / `CLIENT_MESSAGE_WINDOW_MS`: per-connection reliable/control message limit, default `240` per `1000ms`. Active assigned-player `unreliableSequenced` input is validated separately so normal fixed-step input bursts do not trip the control-message limiter.
 - `ROOM_ATTEMPT_LIMIT` / `ROOM_ATTEMPT_WINDOW_MS`: room create/join/resume attempts per remote address, default `20` per minute.
 - `SIGNALING_MESSAGE_LIMIT` / `SIGNALING_MESSAGE_WINDOW_MS`: P2P signaling messages per connection, default `120` per `10000ms`.
 - `HEARTBEAT_INTERVAL_MS` / `HEARTBEAT_TIMEOUT_MS`: server WebSocket ping cadence and timeout, default `10000ms` / `30000ms`.
@@ -93,6 +93,7 @@ Server:
 - `REPLAY_CAPTURE_TICKS`: rolling input/event frames retained per room for suspicious replay capture, default 45 seconds.
 - `MATCH_RESULTS_PATH`: JSONL match result output path, default `artifacts/match-results.jsonl`.
 - `SUSPICIOUS_REPLAY_DIR`: directory for suspicious replay JSON files, default `artifacts/suspicious-replays`.
+- `RANKED_PROFILES_PATH`: server-owned ranked profile/rating JSON path, default `artifacts/ranked-profiles.json`.
 
 Client build:
 

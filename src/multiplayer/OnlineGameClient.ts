@@ -23,6 +23,8 @@ import {
   type NetworkEnvelope,
   type NetworkPaddleSample,
   type P2PSignal,
+  type RankedMatchResult,
+  type RankedProfileSnapshot,
   type RoomPlayer,
   type ServerEnvelope,
   type ServerMessage,
@@ -34,6 +36,7 @@ type OnlineGameClientOptions = {
   roomCode?: string;
   botOpponent?: boolean;
   matchmaking?: boolean;
+  ranked?: boolean;
   p2pDirect?: boolean;
   peerConnectionConfiguration?: RTCConfiguration;
   peerConnectionFactory?: () => RTCPeerConnection;
@@ -111,6 +114,15 @@ export type OnlineMenuSnapshot = {
   rematchPending: boolean;
 };
 
+export type ServerRankedHudState = {
+  modeLabel: string;
+  rankLabel: string;
+  progressLabel: string;
+  detailLabel: string;
+  meterValue: number;
+  isPaused: boolean;
+};
+
 const fixedDt = 1 / networkTickRate;
 const inputSendIntervalTicks = 2;
 const maxHistoryTicks = networkTickRate * 6;
@@ -172,6 +184,10 @@ function roundDistance(value: number) {
   return Math.round(value * 1000) / 1000;
 }
 
+function ratingMeterValue(rating: number) {
+  return clamp((rating - 900) / 700, 0, 1);
+}
+
 function eventLooksPredicted(predictedEvents: readonly SimulationEvent[], event: SimulationEvent) {
   return predictedEvents.some((predicted) => eventsMatch(predicted, event));
 }
@@ -227,6 +243,9 @@ export class OnlineGameClient {
   private roomCode = "";
   private matchId = "";
   private playingBot = false;
+  private rankedProfileToken = "";
+  private rankedProfile?: RankedProfileSnapshot;
+  private rankedResult?: RankedMatchResult;
   private players: RoomPlayer[] = [];
   private p2pDirectActive = false;
   private p2pDirectDisabled = false;
@@ -364,6 +383,8 @@ export class OnlineGameClient {
       isOnline: true,
       modeLabel: this.playingBot
         ? "ONLINE BOT"
+        : this.options.ranked
+          ? "SERVER RANKED"
         : this.options.matchmaking && !this.roomCode
           ? "QUICK MATCH"
           : this.options.p2pDirect && !this.p2pDirectDisabled
@@ -371,9 +392,39 @@ export class OnlineGameClient {
             : "ONLINE ROOM",
       status: this.status || (this.ready ? "READY" : this.connected ? "CONNECTED" : "CONNECTING"),
       roomCode: this.roomCode,
-      canCopyInvite: Boolean(this.roomCode && !this.playingBot),
+      canCopyInvite: Boolean(this.roomCode && !this.playingBot && !this.options.ranked),
       canLeave: Boolean(this.connected || this.roomCode),
       rematchPending: this.rematchRequested,
+    };
+  }
+
+  getServerRankedHudState(): ServerRankedHudState | undefined {
+    if (!this.options.ranked) return undefined;
+    const profile = this.rankedProfile;
+    if (!profile) {
+      return {
+        modeLabel: "SERVER RANKED",
+        rankLabel: "SYNCING PROFILE",
+        progressLabel: "SERVER AUTHORITY",
+        detailLabel: this.status || "CONNECTING",
+        meterValue: 0,
+        isPaused: false,
+      };
+    }
+
+    const detailLabel = this.rankedResult
+      ? `${this.rankedResult.outcome === "win" ? "+" : ""}${this.rankedResult.ratingDelta} RATING`
+      : profile.streak > 0
+        ? `STREAK ${profile.streak}`
+        : "SERVER AUTHORITY";
+
+    return {
+      modeLabel: "SERVER RANKED",
+      rankLabel: profile.tierLabel.toUpperCase(),
+      progressLabel: `${profile.rating} RATING · ${profile.wins}-${profile.losses}`,
+      detailLabel,
+      meterValue: ratingMeterValue(profile.rating),
+      isPaused: false,
     };
   }
 
@@ -411,6 +462,11 @@ export class OnlineGameClient {
         this.playingBot = true;
         this.status = "CREATING BOT ROOM";
         this.send("reliable", { type: "createBotRoom" });
+      } else if (this.options.ranked) {
+        this.attemptedResume = false;
+        this.p2pDirectDisabled = true;
+        this.status = "RANKED MATCHMAKING";
+        this.send("reliable", { type: "joinRanked", profileToken: this.loadRankedProfileToken() });
       } else if (this.options.matchmaking) {
         this.attemptedResume = false;
         this.status = "MATCHMAKING";
@@ -604,6 +660,13 @@ export class OnlineGameClient {
       return;
     }
 
+    if (message.type === "rankedProfile") {
+      this.rankedProfileToken = message.profileToken;
+      this.rankedProfile = message.profile;
+      this.storeRankedProfileToken(message.profileToken);
+      return;
+    }
+
     if (message.type === "roomCreated" || message.type === "roomJoined" || message.type === "roomResumed") {
       this.roomCode = message.roomCode;
       this.matchId = message.matchId;
@@ -612,6 +675,9 @@ export class OnlineGameClient {
       this.players = message.players;
       this.reconnectToken = message.reconnectToken;
       this.attemptedResume = false;
+      if (message.type !== "roomResumed") {
+        this.rankedResult = undefined;
+      }
       this.ready = false;
       this.storeSession(message.roomCode, message.playerIndex, message.reconnectToken);
       this.syncClockFromServerTime(message.serverTime);
@@ -646,6 +712,19 @@ export class OnlineGameClient {
       return;
     }
 
+    if (message.type === "rankedQueued") {
+      this.ready = false;
+      this.rankedProfile = message.profile;
+      this.status = "RANKED MATCHMAKING";
+      return;
+    }
+
+    if (message.type === "rankedResult") {
+      this.rankedProfile = message.result.profile;
+      this.rankedResult = message.result;
+      return;
+    }
+
     if (message.type === "p2pSignal") {
       this.acceptPeerSignal(message.signal);
       return;
@@ -669,6 +748,7 @@ export class OnlineGameClient {
       this.players = message.players;
       this.matchId = message.matchId;
       this.rematchRequested = false;
+      this.rankedResult = undefined;
       this.ready = true;
       this.status = "";
       this.syncClockFromServerTime(message.serverTime);
@@ -1321,6 +1401,28 @@ export class OnlineGameClient {
     return `curveball:multiplayer:${this.options.url}:${roomCode}`;
   }
 
+  private rankedProfileStorageKey() {
+    return `curveball:ranked-profile:${this.options.url}`;
+  }
+
+  private loadRankedProfileToken() {
+    try {
+      const token = window.localStorage.getItem(this.rankedProfileStorageKey());
+      return token?.startsWith("ranked_token_") ? token : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private storeRankedProfileToken(profileToken: string) {
+    if (!profileToken.startsWith("ranked_token_")) return;
+    try {
+      window.localStorage.setItem(this.rankedProfileStorageKey(), profileToken);
+    } catch {
+      // The server still owns the profile; losing the token only creates a fresh anonymous profile later.
+    }
+  }
+
   private loadStoredSession(roomCode: string): StoredRoomSession | undefined {
     try {
       const raw = window.localStorage.getItem(this.storageKey(roomCode));
@@ -1373,7 +1475,7 @@ export class OnlineGameClient {
 
 export function shouldUseOnlineMode(location: Location) {
   const params = new URLSearchParams(location.search);
-  return params.has("online") || params.has("room") || shouldUseOnlineBot(location) || shouldUseMatchmaking(location);
+  return params.has("online") || params.has("room") || shouldUseOnlineBot(location) || shouldUseMatchmaking(location) || shouldUseRankedMatchmaking(location);
 }
 
 export function shouldUseOnlineBot(location: Location) {
@@ -1392,6 +1494,12 @@ export function shouldUseMatchmaking(location: Location) {
   const params = new URLSearchParams(location.search);
   const value = params.get("match");
   return params.has("match") && value !== "0" && value !== "false";
+}
+
+export function shouldUseRankedMatchmaking(location: Location) {
+  const params = new URLSearchParams(location.search);
+  const value = params.get("ranked");
+  return params.has("ranked") && value !== "0" && value !== "false";
 }
 
 export function getRoomCodeFromLocation(location: Location) {

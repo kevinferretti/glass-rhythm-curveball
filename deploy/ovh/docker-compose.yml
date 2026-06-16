@@ -33,6 +33,7 @@ services:
       ALLOWED_ORIGINS: "https://curveball.demos.kevinferretti.com"
       MATCH_RESULTS_PATH: "/app/artifacts/match-results.jsonl"
       SUSPICIOUS_REPLAY_DIR: "/app/artifacts/suspicious-replays"
+      RANKED_PROFILES_PATH: "/app/artifacts/ranked-profiles.json"
     volumes:
       - ${CURVEBALL_SHARED_DIR:-/opt/glass-rhythm-curveball/shared}/artifacts:/app/artifacts
     expose:

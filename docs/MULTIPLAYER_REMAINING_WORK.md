@@ -33,6 +33,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Signaling-only server mode after both P2P peers confirm direct readiness.
 - [x] Default STUN-backed P2P configuration, visible route UI, retryable direct-setup failure state, and P2P RTT/jitter diagnostics.
 - [x] In-game online menu for server rooms, quick match, online bot rooms, direct room setup, invite copying, explicit leave, and rematch requests.
+- [x] Server-owned ranked profile tokens, ranked matchmaking queue, ranked room mode, and persisted rating records.
+- [x] Ranked rooms remain server-authoritative and reject P2P signaling/direct readiness.
 
 ## Known Issues From Manual Testing
 
@@ -121,6 +123,8 @@ Progress checklist for taking multiplayer from the current playable prototype to
   Query params still work for direct links and tests, but the default HUD now exposes online controls without manually editing the URL.
 - [x] Add create room, join room, and play bot online actions.
   The browser harness verifies create/join through HUD controls plus the online bot action.
+- [x] Add server-ranked matchmaking action.
+  The HUD `RANKED` action starts `?ranked=1`, sends only an opaque local profile token to the server, and displays the server-owned rating/tier snapshot in the ladder panel.
 - [x] Add create direct/P2P room action once the prototype works.
   The HUD has a direct-room action that starts `?p2p=1`; browser coverage verifies the route enters P2P setup.
 - [x] Add copy invite link button.
@@ -237,13 +241,20 @@ Progress checklist for taking multiplayer from the current playable prototype to
   The server assigns each WebSocket connection an anonymous `anon_*` session ID in `hello`.
 - [x] Add matchmaking queue after lobby-code play is solid.
   The HUD `MATCH` action and `?match=1` URL path queue casual quick-match clients, pair the first two waiting humans into a normal server-routed room, and reuse existing roomCreated/roomJoined/roomReady lifecycle messages.
+- [x] Add server-owned ranked profile identity.
+  Ranked clients use `joinRanked` with an optional opaque server-issued profile token. The browser stores only the token; the server persists profile/rating records under `RANKED_PROFILES_PATH`.
+- [x] Add server-owned ranked matchmaking queue.
+  Ranked matchmaking is separate from casual quick match, creates rooms with mode `ranked`, rejects direct room-code joins, and keeps gameplay authority on the WebSocket server.
+- [x] Add authoritative ranked rating updates.
+  Ranked results are applied by the server after authoritative `matchEnd` or ranked forfeit events, then sent back as `rankedResult` messages with rating delta and tier snapshot.
 - [x] Add persistent match result recording.
   Match-end summaries append to `MATCH_RESULTS_PATH` as JSONL with match ID, score, mode, end reason, winner, and audit summary.
 - [x] Add ranked scoring rules, including whether matches require win-by-2.
   `src/game/matchRules.ts` owns first-to/win-by logic, casual defaults remain first-to-7 win-by-1, and `gameplay.match.rankedWinBy` records the future ranked win-by-2 setting.
 - [x] Add server-authoritative match IDs.
   Rooms receive `match_*` IDs from the server, and rematches rotate to a new match ID.
-- [ ] Add reconnect rules specific to ranked.
+- [x] Add reconnect rules specific to ranked.
+  Ranked rooms reuse the existing reconnect token reservation and forfeit-on-grace-expiry behavior, while the ranked profile token is restored from the server-side room slot on resume.
 - [ ] Add abuse reporting or match replay export if ranked becomes public.
 
 ## Suggested Milestones
@@ -288,7 +299,7 @@ Progress checklist for taking multiplayer from the current playable prototype to
 - [x] Match lifecycle rules are explicit.
 - [x] Abuse/fairness counters exist.
 - [x] Persistent match IDs/results exist.
-- [ ] Ranked reconnect/forfeit rules exist.
+- [x] Ranked reconnect/forfeit rules exist.
 - [ ] P2P ranked decision is based on measured latency wins, host advantage, and cheat risk.
 - [ ] WebTransport decision is based on measured server-routed bottlenecks, not speculation.
 

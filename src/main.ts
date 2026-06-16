@@ -16,6 +16,7 @@ import {
   shouldUseOnlineBot,
   shouldUseOnlineMode,
   shouldUseP2PDirectMode,
+  shouldUseRankedMatchmaking,
 } from "./multiplayer/OnlineGameClient";
 import { RankedLadder } from "./progression/RankedLadder";
 import { GameScene } from "./rendering/GameScene";
@@ -104,7 +105,8 @@ const onlineClient = shouldUseOnlineMode(window.location)
       roomCode: getRoomCodeFromLocation(window.location),
       botOpponent: shouldUseOnlineBot(window.location),
       matchmaking: shouldUseMatchmaking(window.location),
-      p2pDirect: shouldUseP2PDirectMode(window.location),
+      ranked: shouldUseRankedMatchmaking(window.location),
+      p2pDirect: shouldUseRankedMatchmaking(window.location) ? false : shouldUseP2PDirectMode(window.location),
       peerConnectionConfiguration: multiplayer.p2p.peerConnection,
       peerConnectionFactory: verifyMode ? window.__curveballPeerConnectionFactory : undefined,
       onRoomCode: (roomCode) => {
@@ -113,6 +115,9 @@ const onlineClient = shouldUseOnlineMode(window.location)
         nextUrl.searchParams.set("online", "1");
         nextUrl.searchParams.set("room", roomCode);
         nextUrl.searchParams.delete("match");
+        if (shouldUseRankedMatchmaking(window.location)) {
+          nextUrl.searchParams.set("ranked", "1");
+        }
         if (shouldUseOnlineBot(window.location)) {
           nextUrl.searchParams.set("bot", "1");
         }
@@ -135,6 +140,7 @@ function stopHudPointerAction(element: HTMLElement) {
   dom.hud.audioToggle,
   dom.hud.createOnlineButton,
   dom.hud.matchmakingButton,
+  dom.hud.rankedMatchButton,
   dom.hud.onlineBotButton,
   dom.hud.p2pRoomButton,
   dom.hud.joinRoomInput,
@@ -147,13 +153,14 @@ function stopHudPointerAction(element: HTMLElement) {
   dom.hud.rematchButton,
 ].forEach(stopHudPointerAction);
 
-function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean; matchmaking?: boolean } = {}) {
+function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boolean; matchmaking?: boolean; ranked?: boolean } = {}) {
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set("online", "1");
   nextUrl.searchParams.delete("room");
   nextUrl.searchParams.delete("bot");
   nextUrl.searchParams.delete("p2p");
   nextUrl.searchParams.delete("match");
+  nextUrl.searchParams.delete("ranked");
   if (options.roomCode) {
     nextUrl.searchParams.set("room", options.roomCode);
   }
@@ -166,6 +173,9 @@ function navigateToOnline(options: { roomCode?: string; bot?: boolean; p2p?: boo
   if (options.matchmaking) {
     nextUrl.searchParams.set("match", "1");
   }
+  if (options.ranked) {
+    nextUrl.searchParams.set("ranked", "1");
+  }
   window.location.assign(nextUrl.toString());
 }
 
@@ -176,6 +186,7 @@ function localPracticeUrl() {
   nextUrl.searchParams.delete("bot");
   nextUrl.searchParams.delete("p2p");
   nextUrl.searchParams.delete("match");
+  nextUrl.searchParams.delete("ranked");
   nextUrl.searchParams.delete("ws");
   nextUrl.searchParams.delete("netdebug");
   return nextUrl.toString();
@@ -190,6 +201,9 @@ dom.hud.createOnlineButton.addEventListener("click", () => {
 });
 dom.hud.matchmakingButton.addEventListener("click", () => {
   navigateToOnline({ matchmaking: true });
+});
+dom.hud.rankedMatchButton.addEventListener("click", () => {
+  navigateToOnline({ ranked: true });
 });
 dom.hud.onlineBotButton.addEventListener("click", () => {
   navigateToOnline({ bot: true });
@@ -512,7 +526,7 @@ function frame(now: number) {
         },
         matchPoint: isMatchPoint(),
         matchSummary: getMatchSummary(),
-        ladder: rankedLadder.getHudState(true),
+        ladder: onlineClient.getServerRankedHudState() ?? rankedLadder.getHudState(true),
       }
     : {
         serveHintOverride: offlineServeHintOverride(),

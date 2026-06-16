@@ -1,6 +1,6 @@
 import type { GameModel, PaddleState, PlayerIndex, PlayerInput, SimulationEvent } from "../game/state";
 
-export const protocolVersion = 3;
+export const protocolVersion = 4;
 export const networkTickRate = 120;
 export const paddleSampleRate = 30;
 export const snapshotRate = 15;
@@ -11,6 +11,30 @@ export type RoomPlayer = {
   index: PlayerIndex;
   connected: boolean;
   kind: "human" | "bot";
+};
+
+export type RankedProfileSnapshot = {
+  profileId: string;
+  rating: number;
+  tierId: string;
+  tierLabel: string;
+  wins: number;
+  losses: number;
+  streak: number;
+  bestRating: number;
+  updatedAt: string;
+};
+
+export type RankedMatchResult = {
+  profile: RankedProfileSnapshot;
+  ratingDelta: number;
+  outcome: "win" | "loss";
+  opponent: {
+    profileId: string;
+    rating: number;
+    tierLabel: string;
+  };
+  reason: "score" | "forfeit";
 };
 
 export type P2PSignal =
@@ -29,6 +53,7 @@ export type ClientReliableMessage =
   | { type: "createRoom" }
   | { type: "createBotRoom" }
   | { type: "joinMatchmaking" }
+  | { type: "joinRanked"; profileToken?: string }
   | { type: "joinRoom"; roomCode: string }
   | { type: "resumeRoom"; roomCode: string; playerIndex: PlayerIndex; reconnectToken: string }
   | { type: "leaveRoom" }
@@ -54,6 +79,7 @@ export type NetworkPaddleSample = {
 
 export type ServerReliableMessage =
   | { type: "hello"; serverTime: number; tickRate: number; paddleSampleRate: number; snapshotRate: number; sessionId: string }
+  | { type: "rankedProfile"; profileToken: string; profile: RankedProfileSnapshot }
   | {
       type: "roomCreated";
       roomCode: string;
@@ -89,6 +115,8 @@ export type ServerReliableMessage =
     }
   | { type: "roomReady"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number; model: GameModel }
   | { type: "matchmakingQueued"; serverTime: number }
+  | { type: "rankedQueued"; serverTime: number; profile: RankedProfileSnapshot }
+  | { type: "rankedResult"; roomCode: string; matchId: string; result: RankedMatchResult }
   | { type: "p2pDirectStarted"; roomCode: string; matchId: string; players: RoomPlayer[]; tick: number; serverTime: number }
   | { type: "rematchRequested"; roomCode: string; playerIndex: PlayerIndex; players: RoomPlayer[] }
   | {

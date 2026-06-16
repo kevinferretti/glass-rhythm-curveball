@@ -22,10 +22,10 @@ Run the authoritative room server separately from Vite:
 npm run server
 ```
 
-Use the in-game online panel to create a room, quick-match with the next queued player, join by code, start an online server-bot room, or create a direct/P2P setup room. Query links still work for direct testing: open `?online=1` to create a room, `?online=1&match=1` to queue quick match, or `?online=1&bot=1` to create an online room with player 2 controlled by the authoritative server bot.
+Use the in-game online panel to create a room, quick-match with the next queued player, queue server-ranked matchmaking, join by code, start an online server-bot room, or create a direct/P2P setup room. Query links still work for direct testing: open `?online=1` to create a room, `?online=1&match=1` to queue quick match, `?online=1&ranked=1` to queue a server-owned ranked match, or `?online=1&bot=1` to create an online room with player 2 controlled by the authoritative server bot.
 When Vite is running on its dev ports, the browser defaults to `ws://localhost:8787/multiplayer`. For another server address, pass `?ws=ws://host:port/multiplayer`.
 
-Online play uses a server-authoritative simulation with client-side smoothing: local paddle input is predicted immediately, opponent paddles interpolate through server samples, reliable serve/hit events reconcile and fast-forward the ball, and lower-rate snapshots recover drift.
+Online play uses a server-authoritative simulation with client-side smoothing: local paddle input is predicted immediately, opponent paddles interpolate through server samples, reliable serve/hit events reconcile and fast-forward the ball, and lower-rate snapshots recover drift. Ranked matchmaking stays server-routed, stores ratings on the server, and uses only an opaque local profile token in the browser.
 Transient disconnects keep a player slot reserved briefly and the browser automatically resumes with a stored reconnect token when possible.
 Deployment configuration, reverse proxy notes, and server hardening environment variables are documented in `docs/DEPLOYMENT.md`.
 

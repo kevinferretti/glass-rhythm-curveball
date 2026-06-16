@@ -28,6 +28,7 @@ import {
   type TransportChannel,
 } from "../src/multiplayer/protocol";
 import { serializeModel, serializePaddle } from "../src/multiplayer/serialization";
+import { RankedProfileStore } from "./RankedProfiles";
 
 type ServerOptions = {
   host?: string;
@@ -53,6 +54,7 @@ type RoomServerOptions = {
   replayCaptureTicks?: number;
   matchResultsPath?: string;
   suspiciousReplayDir?: string;
+  rankedProfilesPath?: string;
 };
 
 type ResolvedRoomServerOptions = Required<RoomServerOptions>;
@@ -66,6 +68,7 @@ type ClientConnection = {
   id: string;
   ws: WebSocket;
   sessionId: string;
+  rankedProfileToken?: string;
   sequence: number;
   lastReliableSequence: number;
   lastUnreliableSequence: number;
@@ -82,15 +85,19 @@ type ClientConnection = {
 type PlayerSlot = {
   connection?: ClientConnection;
   reconnectToken?: string;
+  rankedProfileToken?: string;
   disconnectedAt?: number;
   cleanupTimer?: NodeJS.Timeout;
   forfeitOnGraceExpiry?: boolean;
   bot?: boolean;
 };
 
+type RoomMode = "casual" | "ranked" | "bot";
+
 type Room = {
   code: string;
   matchId: string;
+  mode: RoomMode;
   simulation: GameSimulation;
   tick: number;
   players: [PlayerSlot, PlayerSlot];
@@ -103,6 +110,7 @@ type Room = {
   finishedAt?: number;
   audit: MatchAudit;
   replayFrames: ReplayFrame[];
+  rankedResultRecordedForMatchId?: string;
   interval?: NodeJS.Timeout;
 };
 
@@ -164,6 +172,7 @@ const defaultServerOptions: ResolvedRoomServerOptions = {
   replayCaptureTicks: Number(process.env.REPLAY_CAPTURE_TICKS ?? networkTickRate * 45),
   matchResultsPath: process.env.MATCH_RESULTS_PATH ?? "artifacts/match-results.jsonl",
   suspiciousReplayDir: process.env.SUSPICIOUS_REPLAY_DIR ?? "artifacts/suspicious-replays",
+  rankedProfilesPath: process.env.RANKED_PROFILES_PATH ?? "artifacts/ranked-profiles.json",
 };
 
 function roomPlayers(room: Room): RoomPlayer[] {
@@ -184,6 +193,12 @@ function sanitizeOptionalString(value: unknown, maxLength: number) {
   if (value === undefined) return undefined;
   if (value === null) return null;
   return sanitizeString(value, maxLength);
+}
+
+function sanitizeRankedProfileToken(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  if (!value.startsWith("ranked_token_") || value.length > 128) return undefined;
+  return value;
 }
 
 function sanitizeOptionalNonNegativeInteger(value: unknown) {
@@ -316,7 +331,9 @@ export class CurveballRoomServer {
   private readonly clients = new Set<ClientConnection>();
   private readonly rooms = new Map<string, Room>();
   private readonly matchmakingQueue: ClientConnection[] = [];
+  private readonly rankedQueue: ClientConnection[] = [];
   private readonly roomAttemptRates = new Map<string, RateBucket>();
+  private readonly rankedProfiles: RankedProfileStore;
   private readonly metrics: ServerMetrics = {
     reconnects: 0,
     roomErrors: 0,
@@ -332,6 +349,7 @@ export class CurveballRoomServer {
 
   constructor(options: RoomServerOptions = {}) {
     this.options = resolveServerOptions(options);
+    this.rankedProfiles = new RankedProfileStore(this.options.rankedProfilesPath);
     this.httpServer = createServer((request, response) => {
       if (request.url === "/healthz") {
         response.writeHead(200, { "content-type": "application/json" });
@@ -462,8 +480,6 @@ export class CurveballRoomServer {
       return;
     }
 
-    if (!this.allowClientMessage(client)) return;
-
     let envelope: ClientEnvelope;
     try {
       envelope = JSON.parse(raw.toString()) as ClientEnvelope;
@@ -480,6 +496,10 @@ export class CurveballRoomServer {
       this.sendError(client, "bad_protocol", "Protocol version did not match.");
       return;
     }
+
+    const activeSequencedInput =
+      envelope.channel === "unreliableSequenced" && envelope.message.type === "input" && client.room && client.playerIndex !== undefined;
+    if (!activeSequencedInput && !this.allowClientMessage(client)) return;
 
     if (envelope.channel === "unreliableSequenced") {
       if (envelope.sequence <= client.lastUnreliableSequence) {
@@ -501,22 +521,29 @@ export class CurveballRoomServer {
   private handleMessage(client: ClientConnection, message: ClientMessage) {
     if (message.type === "createRoom") {
       if (!this.allowRoomAttempt(client, "createRoom")) return;
-      this.removeFromMatchmaking(client);
+      this.removeFromQueues(client);
       this.createRoom(client);
     } else if (message.type === "createBotRoom") {
       if (!this.allowRoomAttempt(client, "createBotRoom")) return;
-      this.removeFromMatchmaking(client);
+      this.removeFromQueues(client);
       this.createBotRoom(client);
     } else if (message.type === "joinMatchmaking") {
       if (!this.allowRoomAttempt(client, "joinMatchmaking")) return;
       this.joinMatchmaking(client);
+    } else if (message.type === "joinRanked") {
+      if (!this.allowRoomAttempt(client, "joinRanked")) return;
+      void this.joinRanked(client, message.profileToken).catch((error) => {
+        this.metrics.roomErrors += 1;
+        this.log("ranked_join_failed", { clientId: client.id, error: error instanceof Error ? error.message : String(error) });
+        this.sendError(client, "ranked_unavailable", "Ranked matchmaking is temporarily unavailable.");
+      });
     } else if (message.type === "joinRoom") {
       if (!this.allowRoomAttempt(client, "joinRoom")) return;
-      this.removeFromMatchmaking(client);
+      this.removeFromQueues(client);
       this.joinRoom(client, message.roomCode);
     } else if (message.type === "resumeRoom") {
       if (!this.allowRoomAttempt(client, "resumeRoom")) return;
-      this.removeFromMatchmaking(client);
+      this.removeFromQueues(client);
       this.resumeRoom(client, message.roomCode, message.playerIndex, message.reconnectToken);
     } else if (message.type === "leaveRoom") {
       this.leaveRoom(client);
@@ -574,6 +601,10 @@ export class CurveballRoomServer {
       this.sendError(client, "not_in_room", "Client must be in a room before sending P2P signaling.");
       return;
     }
+    if (client.room.mode === "ranked") {
+      this.sendError(client, "p2p_unavailable", "Ranked matches stay server-authoritative and do not support P2P signaling.");
+      return;
+    }
 
     const normalizedSignal = sanitizeP2PSignal(signal);
     if (!normalizedSignal) {
@@ -618,6 +649,10 @@ export class CurveballRoomServer {
     }
 
     const room = client.room;
+    if (room.mode === "ranked") {
+      this.sendError(client, "p2p_unavailable", "Ranked matches stay server-authoritative and do not support P2P direct mode.");
+      return;
+    }
     if (room.players.some((slot) => slot.bot)) {
       this.sendError(client, "p2p_unavailable", "P2P direct mode is only available between two human peers.");
       return;
@@ -654,7 +689,7 @@ export class CurveballRoomServer {
       return;
     }
 
-    this.removeFromMatchmaking(client);
+    this.removeFromQueues(client);
     const opponent = this.matchmakingQueue.shift();
     if (!opponent || opponent.ws.readyState !== WebSocket.OPEN || opponent.room) {
       this.matchmakingQueue.push(client);
@@ -673,6 +708,45 @@ export class CurveballRoomServer {
     this.joinRoom(client, matchedRoom.code);
   }
 
+  private async joinRanked(client: ClientConnection, profileToken: string | undefined) {
+    if (client.room) {
+      this.sendError(client, "already_in_room", "Client is already in a room.");
+      return;
+    }
+
+    this.removeFromQueues(client);
+    const identity = await this.rankedProfiles.identify(sanitizeRankedProfileToken(profileToken));
+    if (client.ws.readyState !== WebSocket.OPEN || client.room) return;
+    client.rankedProfileToken = identity.token;
+    this.send(client, "reliable", {
+      type: "rankedProfile",
+      profileToken: identity.token,
+      profile: identity.profile,
+    });
+
+    let opponent: ClientConnection | undefined;
+    while (this.rankedQueue.length > 0 && !opponent) {
+      const candidate = this.rankedQueue.shift();
+      if (candidate && candidate.ws.readyState === WebSocket.OPEN && !candidate.room && candidate.rankedProfileToken) {
+        opponent = candidate;
+      }
+    }
+
+    if (!opponent) {
+      this.rankedQueue.push(client);
+      this.log("ranked_queued", { clientId: client.id, profileId: identity.profile.profileId, queueSize: this.rankedQueue.length });
+      this.send(client, "reliable", {
+        type: "rankedQueued",
+        serverTime: Date.now(),
+        profile: identity.profile,
+      });
+      return;
+    }
+
+    this.log("ranked_matched", { player0ClientId: opponent.id, player1ClientId: client.id });
+    this.createRankedRoom(opponent, client);
+  }
+
   private removeFromMatchmaking(client: ClientConnection) {
     const index = this.matchmakingQueue.indexOf(client);
     if (index < 0) return false;
@@ -681,8 +755,22 @@ export class CurveballRoomServer {
     return true;
   }
 
-  private isInMatchmaking(client: ClientConnection) {
-    return this.matchmakingQueue.includes(client);
+  private removeFromRankedQueue(client: ClientConnection) {
+    const index = this.rankedQueue.indexOf(client);
+    if (index < 0) return false;
+    this.rankedQueue.splice(index, 1);
+    this.log("ranked_cancelled", { clientId: client.id, queueSize: this.rankedQueue.length });
+    return true;
+  }
+
+  private removeFromQueues(client: ClientConnection) {
+    const removedCasual = this.removeFromMatchmaking(client);
+    const removedRanked = this.removeFromRankedQueue(client);
+    return removedCasual || removedRanked;
+  }
+
+  private isInQueue(client: ClientConnection) {
+    return this.matchmakingQueue.includes(client) || this.rankedQueue.includes(client);
   }
 
   private createRoom(client: ClientConnection) {
@@ -695,6 +783,7 @@ export class CurveballRoomServer {
     const room: Room = {
       code: this.createRoomCode(),
       matchId: createMatchId(),
+      mode: "casual",
       simulation: new GameSimulation(),
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, {}],
@@ -746,6 +835,7 @@ export class CurveballRoomServer {
     const room: Room = {
       code: this.createRoomCode(),
       matchId: createMatchId(),
+      mode: "bot",
       simulation: new GameSimulation(),
       tick: 0,
       players: [{ connection: client, reconnectToken: createReconnectToken() }, { bot: true }],
@@ -797,6 +887,91 @@ export class CurveballRoomServer {
     this.startRoom(room);
   }
 
+  private createRankedRoom(player0: ClientConnection, player1: ClientConnection) {
+    if (player0.room || player1.room) {
+      this.sendError(player0, "already_in_room", "Client is already in a room.");
+      this.sendError(player1, "already_in_room", "Client is already in a room.");
+      return;
+    }
+    if (!player0.rankedProfileToken || !player1.rankedProfileToken) {
+      this.sendError(player0, "ranked_identity_required", "Ranked matchmaking requires a server ranked profile.");
+      this.sendError(player1, "ranked_identity_required", "Ranked matchmaking requires a server ranked profile.");
+      return;
+    }
+
+    const now = Date.now();
+    const room: Room = {
+      code: this.createRoomCode(),
+      matchId: createMatchId(),
+      mode: "ranked",
+      simulation: new GameSimulation(),
+      tick: 0,
+      players: [
+        { connection: player0, reconnectToken: createReconnectToken(), rankedProfileToken: player0.rankedProfileToken },
+        { connection: player1, reconnectToken: createReconnectToken(), rankedProfileToken: player1.rankedProfileToken },
+      ],
+      inputs: [createQueuedPlayerInput(), createQueuedPlayerInput()],
+      p2pDirectReady: [false, false],
+      p2pDirectActive: false,
+      rematchRequested: [false, false],
+      createdAt: now,
+      lastActivityAt: now,
+      audit: createMatchAudit(),
+      replayFrames: [],
+    };
+    this.rooms.set(room.code, room);
+    this.log("ranked_room_created", { roomCode: room.code, player0ClientId: player0.id, player1ClientId: player1.id });
+
+    player0.room = room;
+    player0.playerIndex = 0;
+    player0.sequence = 0;
+    player1.room = room;
+    player1.playerIndex = 1;
+    player1.sequence = 0;
+    const initialEvents = room.simulation.resetBall();
+
+    this.send(player0, "reliable", {
+      type: "roomCreated",
+      roomCode: room.code,
+      matchId: room.matchId,
+      playerIndex: 0,
+      reconnectToken: room.players[0].reconnectToken ?? "",
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      model: serializeModel(room.simulation.model),
+    });
+    this.send(player1, "reliable", {
+      type: "roomJoined",
+      roomCode: room.code,
+      matchId: room.matchId,
+      playerIndex: 1,
+      reconnectToken: room.players[1].reconnectToken ?? "",
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      model: serializeModel(room.simulation.model),
+    });
+    this.broadcast(room, "reliable", {
+      type: "events",
+      roomCode: room.code,
+      tick: room.tick,
+      serverTime: Date.now(),
+      events: initialEvents,
+      model: serializeModel(room.simulation.model),
+    });
+    this.broadcast(room, "reliable", {
+      type: "roomReady",
+      roomCode: room.code,
+      matchId: room.matchId,
+      players: roomPlayers(room),
+      tick: room.tick,
+      serverTime: Date.now(),
+      model: serializeModel(room.simulation.model),
+    });
+    this.startRoom(room);
+  }
+
   private joinRoom(client: ClientConnection, requestedCode: string) {
     if (client.room) {
       this.sendError(client, "already_in_room", "Client is already in a room.");
@@ -807,6 +982,10 @@ export class CurveballRoomServer {
     const room = this.rooms.get(roomCode);
     if (!room) {
       this.sendError(client, "room_not_found", "Room code was not found.");
+      return;
+    }
+    if (room.mode === "ranked") {
+      this.sendError(client, "ranked_room_private", "Ranked rooms can only be joined through ranked matchmaking or resume.");
       return;
     }
 
@@ -880,6 +1059,7 @@ export class CurveballRoomServer {
     slot.forfeitOnGraceExpiry = undefined;
     client.room = room;
     client.playerIndex = playerIndex;
+    client.rankedProfileToken = slot.rankedProfileToken;
     client.sequence = 0;
     this.metrics.reconnects += 1;
     this.touchRoom(room);
@@ -896,6 +1076,16 @@ export class CurveballRoomServer {
       serverTime: Date.now(),
       model: serializeModel(room.simulation.model),
     });
+    if (slot.rankedProfileToken) {
+      void this.rankedProfiles.snapshot(slot.rankedProfileToken).then((profile) => {
+        if (!profile) return;
+        this.send(client, "reliable", {
+          type: "rankedProfile",
+          profileToken: slot.rankedProfileToken ?? "",
+          profile,
+        });
+      });
+    }
 
     if (this.roomIsReady(room)) {
       this.broadcast(room, "reliable", {
@@ -946,6 +1136,7 @@ export class CurveballRoomServer {
     room.matchId = createMatchId();
     room.audit = createMatchAudit();
     room.replayFrames = [];
+    room.rankedResultRecordedForMatchId = undefined;
     const events = room.simulation.restartMatch();
     room.finishedAt = undefined;
     this.log("rematch_started", { roomCode: room.code });
@@ -1045,12 +1236,13 @@ export class CurveballRoomServer {
   private recordMatchResult(room: Room, events: readonly SimulationEvent[]) {
     const matchEnd = events.find((event) => event.type === "matchEnd");
     if (!matchEnd || matchEnd.type !== "matchEnd") return;
+    const reason = matchEnd.reason ?? "score";
 
     const result = {
       matchId: room.matchId,
       endedAt: new Date().toISOString(),
-      mode: room.players.some((slot) => slot.bot) ? "online-bot" : room.p2pDirectActive ? "p2p-direct" : "server-routed",
-      reason: matchEnd.reason ?? "score",
+      mode: room.mode === "ranked" ? "ranked" : room.players.some((slot) => slot.bot) ? "online-bot" : room.p2pDirectActive ? "p2p-direct" : "server-routed",
+      reason,
       winner: matchEnd.winner,
       score: {
         player: room.simulation.state.playerScore,
@@ -1059,8 +1251,34 @@ export class CurveballRoomServer {
       audit: this.auditSummary(room),
     };
     void this.appendJsonLine(this.options.matchResultsPath, result);
+    void this.recordRankedResult(room, matchEnd.winner, reason).catch((error) => {
+      this.metrics.roomErrors += 1;
+      this.log("ranked_result_failed", { roomCode: room.code, matchId: room.matchId, error: error instanceof Error ? error.message : String(error) });
+    });
     if (room.audit.suspiciousPacketCount > 0) {
       void this.persistSuspiciousReplay(room, result);
+    }
+  }
+
+  private async recordRankedResult(room: Room, winner: PlayerIndex, reason: "score" | "forfeit") {
+    if (room.mode !== "ranked") return;
+    if (room.rankedResultRecordedForMatchId === room.matchId) return;
+    const tokens = room.players.map((slot) => slot.rankedProfileToken);
+    if (typeof tokens[0] !== "string" || typeof tokens[1] !== "string") return;
+    room.rankedResultRecordedForMatchId = room.matchId;
+
+    const results = await this.rankedProfiles.recordMatch(room.matchId, [tokens[0], tokens[1]], winner, reason);
+    if (!results) return;
+
+    for (const index of [0, 1] as const) {
+      const connection = room.players[index].connection;
+      if (!connection) continue;
+      this.send(connection, "reliable", {
+        type: "rankedResult",
+        roomCode: room.code,
+        matchId: room.matchId,
+        result: results[index],
+      });
     }
   }
 
@@ -1197,7 +1415,7 @@ export class CurveballRoomServer {
   }
 
   private removeClient(client: ClientConnection, intentionalLeave = false) {
-    this.removeFromMatchmaking(client);
+    this.removeFromQueues(client);
     const room = client.room;
     const playerIndex = client.playerIndex;
     if (!room || playerIndex === undefined || room.players[playerIndex].connection !== client) return;
@@ -1289,7 +1507,7 @@ export class CurveballRoomServer {
         client.ws.terminate();
         continue;
       }
-      if (!client.room && !this.isInMatchmaking(client) && now - client.connectedAt > this.options.idleClientTimeoutMs) {
+      if (!client.room && !this.isInQueue(client) && now - client.connectedAt > this.options.idleClientTimeoutMs) {
         this.sendError(client, "idle_timeout", "Connection was idle for too long.");
         this.log("client_idle_timeout", { clientId: client.id });
         client.ws.close(1000, "idle_timeout");
@@ -1352,9 +1570,11 @@ export class CurveballRoomServer {
   private healthSnapshot() {
     let botRooms = 0;
     let p2pRooms = 0;
+    let rankedRooms = 0;
     for (const room of this.rooms.values()) {
       if (room.players.some((slot) => slot.bot)) botRooms += 1;
       if (room.p2pDirectActive) p2pRooms += 1;
+      if (room.mode === "ranked") rankedRooms += 1;
     }
     return {
       ok: true,
@@ -1362,6 +1582,8 @@ export class CurveballRoomServer {
       connectedClients: this.clients.size,
       botRooms,
       p2pRooms,
+      rankedRooms,
+      rankedQueued: this.rankedQueue.length,
       reconnects: this.metrics.reconnects,
       roomErrors: this.metrics.roomErrors,
       p2pSignals: this.metrics.p2pSignals,
