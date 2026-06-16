@@ -15,6 +15,7 @@ Durable project knowledge for future contributors and agents.
   * `server/` owns the authoritative WebSocket room server.
 * The HUD is laid out outside the active render surface instead of overlaying the arena:
   * `#app` reserves a DOM region for the score/telemetry/online/audio controls and places `#game` in the remaining playfield region; short landscape viewports use a left-side HUD rail so the arena keeps usable height.
+  * The HUD visual direction is a single premium control console: `.hud` owns the outer beveled shell, while score, telemetry, ladder, online, connection, match, and audio surfaces render as recessed modules inside it. Avoid returning these controls to separate floating pills unless the whole HUD layout direction changes.
   * `GameScene` measures the canvas bounding rect and uses that viewport for renderer sizing, camera aspect, debug screen projection, and adaptive pixel-ratio caps.
   * `PointerController` normalizes pointer coordinates against the canvas viewport and ignores pointer starts outside it, so HUD clicks do not serve or move the paddle.
   * `window.__curveballDebug.snapshot().view.viewport` is the canvas viewport in browser coordinates, while `screen.viewport` still records the full CSS window size for visual QA context.

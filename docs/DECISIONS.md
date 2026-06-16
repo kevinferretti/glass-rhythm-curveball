@@ -112,6 +112,8 @@ Durable decision log for project design choices.
   Browser throttling can produce stale pointer input and large frame deltas after tab restore. The main loop now clears accumulated time while hidden, cancels active pointer gestures, and resets the previous timestamp on resume so hidden-page time is not replayed as gameplay.
 * Keep persistent HUD controls outside the active arena view.
   The score, telemetry, online menu, and audio controls now reserve DOM space instead of drawing over the WebGL canvas. Normal portrait/desktop layouts use a top HUD shelf; short landscape layouts use a side rail. Renderer sizing, pointer mapping, debug projection, and render verification all use the measured canvas viewport so gameplay framing and input remain consistent with the visible playfield.
+* Present persistent HUD controls as one premium console rather than separate floating pills.
+  The CSS now treats `.hud` as the outer beveled control shell, with score, telemetry, local ranked ladder, online, connection, match, and audio controls recessed as modules inside it. Mobile rules compact the ladder/status rows so the reserved HUD region still leaves a usable playfield.
 * Verify render motion with cumulative path distance instead of net depth delta.
   Net z movement can be small after a bounce even when the ball traveled at full speed. The render probe now reads cumulative ball travel from the debug snapshot and requires meaningful path distance, which catches slow-motion artifacts without failing legitimate bounce timing.
 * Keep camera framing config immutable and derive runtime camera state in `GameScene`.
