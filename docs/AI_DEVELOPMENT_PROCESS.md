@@ -197,7 +197,6 @@ Read the PRD and compare it to the current repository. Identify concrete gaps wi
 
 - Architecture and durable project context: `docs/PROJECT_CONTEXT.md`.
 - Decision log: `docs/DECISIONS.md` and `decisions.md`.
-- Multiplayer roadmap and completion status: `docs/MULTIPLAYER_REMAINING_WORK.md`.
 - Deployment instructions: `docs/DEPLOYMENT.md`.
 - Network manual test script: `docs/NETWORK_FEEL_MANUAL_TEST.md`.
 - Verification commands: `package.json`.

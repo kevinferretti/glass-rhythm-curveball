@@ -46,7 +46,6 @@ Deployment configuration, reverse proxy notes, and server hardening environment 
 
 - Learning process and AI methodology: `docs/AI_DEVELOPMENT_PROCESS.md`
 - Deployment guide: `docs/DEPLOYMENT.md`
-- Multiplayer roadmap and remaining work: `docs/MULTIPLAYER_REMAINING_WORK.md`
 
 ## Verify
 
